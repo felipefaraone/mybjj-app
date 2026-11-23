@@ -50,10 +50,10 @@ import {
 } from "../_shared/trial_emails.ts";
 import { parseTestTo, TEST_SUBJECT_PREFIX } from "../_shared/test_to.ts";
 import { createPacedSender, MAX_EMAILS_PER_RUN, type SendResult } from "../_shared/resend_send.ts";
+import { emailsSentToday as countSentToday } from "../_shared/sent_today.ts";
 type PacedSender = ReturnType<typeof createPacedSender>;
 import { unitAddressLine } from "../_shared/unit_address.ts";
 
-const SYDNEY_TZ = "Australia/Sydney";
 const DEFAULT_DAILY_CAP = 90;
 const PAGE = 1000; // PostgREST row cap: everything below is paginated
 
@@ -70,17 +70,6 @@ function safeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
-}
-
-// Midnight today in Sydney, as an instant.
-function sydneyMidnight(now: Date): Date {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-    timeZone: SYDNEY_TZ, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).formatToParts(now).map((p) => [p.type, p.value]));
-  const wallAsUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
-  const offset = wallAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset);
 }
 
 // Every request goes through the paced sender (_shared/resend_send.ts): 2 a
@@ -215,22 +204,18 @@ Deno.serve(async (req) => {
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
   let cands: Cand[];
-  let sentToday: { recipient_email: string; sent_at: string }[];
-  const midnight = sydneyMidnight(now);
+  let emailsSentToday: number;
   try {
     cands = await fetchAllPages<Cand>((a, b) =>
       supabase.rpc("trial_email_candidates", { p_now: now.toISOString() }).range(a, b));
-    sentToday = await fetchAllPages<{ recipient_email: string; sent_at: string }>((a, b) =>
-      supabase.from("email_sends").select("recipient_email, sent_at")
-        .eq("status", "sent").gte("sent_at", midnight.toISOString()).lte("sent_at", now.toISOString())
-        .order("sent_at", { ascending: true }).order("id", { ascending: true }).range(a, b));
+    // Emails already sent today, all kinds (_shared/sent_today.ts): one per
+    // (address, sent_at). A monthly email writes one row per student it covers,
+    // all with the same sent_at.
+    emailsSentToday = (await countSentToday(supabase, now)).all;
   } catch (e) {
     return json({ error: "read failed", detail: e instanceof Error ? e.message : String(e) }, 500);
   }
 
-  // Emails already sent today, all kinds: one per (address, sent_at). A monthly
-  // email writes one row per student it covers, all with the same sent_at.
-  const emailsSentToday = new Set(sentToday.map((r) => String(r.recipient_email).toLowerCase() + "|" + new Date(r.sent_at).getTime())).size;
   // What this run may send: the daily cap's remainder, a smaller `limit`, and at
   // most MAX_EMAILS_PER_RUN so the run ends inside the 150 s request timeout.
   const budget = Math.max(0, Math.min(reqLimit == null ? Infinity : reqLimit, envCap - emailsSentToday, MAX_EMAILS_PER_RUN));

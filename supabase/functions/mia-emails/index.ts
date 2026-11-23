@@ -49,12 +49,17 @@
 //   the email is still due (migration 143's lateness rule).
 //
 // DAILY CAP, shared: EMAIL_DAILY_CAP (default 90) is a budget for the Sydney day,
-// counted across every kind as trial-emails does; at most MAX_EMAILS_PER_RUN (60)
-// per run; sends paced at 2 a second with 429 retries; no new send after 100 s.
-// Whatever is not sent stays due for the next hourly run while it is still due.
+// counted across every kind as trial-emails does (_shared/sent_today.ts); at most
+// MAX_EMAILS_PER_RUN (60) per run; sends paced at 2 a second with 429 retries; no
+// new send after 100 s. Whatever is not sent stays due for the next hourly run
+// while it is still due.
+// MIA CEILING: MIA_DAILY_MAX (default 50) caps MIA emails (email_sends.kind 'mia',
+// T4 included) per Sydney day, so a burst (e.g. everyone absent across a pause
+// restarting on the same day) cannot take the whole Resend day and starve the
+// sign-in emails, which share it but are not in email_sends. 0 stops MIA sends.
 //
 // Secrets: ENGAGEMENT_SECRET, EMAIL_UNSUB_SECRET (required to send),
-// RESEND_API_KEY, EMAIL_DAILY_CAP (optional). Auto: SUPABASE_URL,
+// RESEND_API_KEY, EMAIL_DAILY_CAP, MIA_DAILY_MAX (optional). Auto: SUPABASE_URL,
 // SUPABASE_SERVICE_ROLE_KEY. RESEND_API_URL is a TEST seam only; leave it unset.
 // Deploy with --no-verify-jwt.
 
@@ -67,10 +72,12 @@ import { parseTestTo, TEST_SUBJECT_PREFIX } from "../_shared/test_to.ts";
 import { createPacedSender, MAX_EMAILS_PER_RUN, type SendResult } from "../_shared/resend_send.ts";
 import { unitAddressLine } from "../_shared/unit_address.ts";
 import { unsubLink } from "../_shared/unsub_link.ts";
+import { emailsSentToday as countSentToday } from "../_shared/sent_today.ts";
 type PacedSender = ReturnType<typeof createPacedSender>;
 
 const SYDNEY_TZ = "Australia/Sydney";
 const DEFAULT_DAILY_CAP = 90;
+const DEFAULT_MIA_DAILY_MAX = 50;
 const PAGE = 1000; // PostgREST row cap: everything below is paginated
 
 function json(body: unknown, status: number) {
@@ -88,16 +95,6 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-// Midnight today in Sydney, as an instant.
-function sydneyMidnight(now: Date): Date {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-    timeZone: SYDNEY_TZ, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).formatToParts(now).map((p) => [p.type, p.value]));
-  const wallAsUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
-  const offset = wallAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day) - offset);
-}
 function sydneyDateStr(d: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: SYDNEY_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
@@ -327,6 +324,9 @@ Deno.serve(async (req) => {
     now = t;
   }
   const envCap = Math.max(0, parseInt(Deno.env.get("EMAIL_DAILY_CAP") || "", 10) || DEFAULT_DAILY_CAP);
+  // Unlike EMAIL_DAILY_CAP, an explicit 0 is honoured (pause MIA without a deploy).
+  const miaMaxRaw = parseInt(Deno.env.get("MIA_DAILY_MAX") || "", 10);
+  const miaDailyMax = Number.isFinite(miaMaxRaw) && miaMaxRaw >= 0 ? miaMaxRaw : DEFAULT_MIA_DAILY_MAX;
   const reqLimit = body.limit == null ? null : parseInt(String(body.limit), 10);
   if (reqLimit != null && (!Number.isFinite(reqLimit) || reqLimit < 0)) return json({ error: "limit must be a positive number" }, 400);
   if (send && !Deno.env.get("EMAIL_UNSUB_SECRET")) {
@@ -336,24 +336,24 @@ Deno.serve(async (req) => {
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
   let cands: Cand[];
-  let sentToday: { recipient_email: string; sent_at: string }[];
-  const midnight = sydneyMidnight(now);
+  let emailsSentToday: number, miaSentToday: number;
   try {
     cands = await fetchAllPages<Cand>((a, b) =>
       supabase.rpc("mia_email_candidates", { p_now: now.toISOString() }).range(a, b));
-    sentToday = await fetchAllPages<{ recipient_email: string; sent_at: string }>((a, b) =>
-      supabase.from("email_sends").select("recipient_email, sent_at")
-        .eq("status", "sent").gte("sent_at", midnight.toISOString()).lte("sent_at", now.toISOString())
-        .order("sent_at", { ascending: true }).order("id", { ascending: true }).range(a, b));
+    // Emails already sent today (_shared/sent_today.ts): all kinds, and MIA alone
+    // (email_sends.kind 'mia', written by the claim below). One per (address, sent_at).
+    const today = await countSentToday(supabase, now);
+    emailsSentToday = today.all;
+    miaSentToday = today.byKind["mia"] || 0;
   } catch (e) {
     return json({ error: "read failed", detail: e instanceof Error ? e.message : String(e) }, 500);
   }
 
-  // Emails already sent today, all kinds: one per (address, sent_at).
-  const emailsSentToday = new Set(sentToday.map((r) => String(r.recipient_email).toLowerCase() + "|" + new Date(r.sent_at).getTime())).size;
-  // What this run may send: the daily cap's remainder, a smaller `limit`, and at
-  // most MAX_EMAILS_PER_RUN so the run ends inside the 150 s request timeout.
-  const budget = Math.max(0, Math.min(reqLimit == null ? Infinity : reqLimit, envCap - emailsSentToday, MAX_EMAILS_PER_RUN));
+  // What this run may send: the daily cap's remainder, a smaller `limit`, at
+  // most MAX_EMAILS_PER_RUN so the run ends inside the 150 s request timeout, and
+  // what is left of the MIA ceiling today.
+  const budget = Math.max(0, Math.min(reqLimit == null ? Infinity : reqLimit, envCap - emailsSentToday, MAX_EMAILS_PER_RUN,
+                                      miaDailyMax - miaSentToday));
   // The schedule, once per run. Unreadable -> no T4 this run (left unclaimed, so
   // still due next run); member emails are unaffected.
   const daysOf = await readMiaDays(supabase);
@@ -450,6 +450,7 @@ Deno.serve(async (req) => {
     return json({
       mode: "dry_run", wrote: "nothing", now: now.toISOString(),
       daily_cap: envCap, emails_sent_today_all_kinds: emailsSentToday, max_per_run: MAX_EMAILS_PER_RUN, budget_this_run: budget,
+      mia_daily_max: miaDailyMax, mia_emails_sent_today: miaSentToday,
       counts: {
         due_rows: cands.length,
         due_emails: groups.length,
@@ -551,6 +552,7 @@ Deno.serve(async (req) => {
   return json({
     mode: "send", now: now.toISOString(),
     daily_cap: envCap, emails_sent_today_before_run: emailsSentToday, budget_this_run: budget,
+    mia_daily_max: miaDailyMax, mia_emails_sent_today_before_run: miaSentToday,
     emails_sent: sent, emails_failed: failed,
     groups_sent: sent, rows_covered: rowsCovered, rows_left_out: rowsLeftOut,
     deferred_daily_limit: deferredDaily, not_sent_rpc_error: rpcSkipped, rpc_error: rpcError,

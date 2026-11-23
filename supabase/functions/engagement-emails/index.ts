@@ -22,8 +22,9 @@
 //   in a sent email gets its own email_sends row (same status, same sent_at), so
 //   an address emailed for this period is never emailed again for it — not even
 //   when another student becomes eligible for it later (the dry run reports that
-//   as already_done). The daily cap counts EMAILS (EMAIL_DAILY_CAP, default 90;
-//   a smaller `limit` wins; never more than 60 per run, and a run stops starting
+//   as already_done). The daily cap counts EMAILS (EMAIL_DAILY_CAP, default 90,
+//   minus every email already sent today by any kind, as trial-emails and
+//   mia-emails count it: _shared/sent_today.ts; a smaller `limit` wins; never more than 60 per run, and a run stops starting
 //   sends after 100 s, so it answers inside the 150 s request timeout); a second
 //   run continues where this one stopped. Sends are paced at 2 a second with 429
 //   retries (_shared/resend_send.ts). A failed send (Resend error, or a run that
@@ -55,6 +56,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { renderLayout, type LayoutBlock } from "../_shared/email_layout.ts";
 import { parseTestTo, TEST_SUBJECT_PREFIX } from "../_shared/test_to.ts";
 import { createPacedSender, MAX_EMAILS_PER_RUN, type SendResult } from "../_shared/resend_send.ts";
+import { emailsSentToday as countSentToday } from "../_shared/sent_today.ts";
 type PacedSender = ReturnType<typeof createPacedSender>;
 
 // ---- config -------------------------------------------------------------------
@@ -294,7 +296,7 @@ Deno.serve(async (req) => {
   if (reqLimit != null && (!Number.isFinite(reqLimit) || reqLimit < 0)) return json({ error: "limit must be a positive number" }, 400);
   // Per run: EMAIL_DAILY_CAP, a smaller `limit`, and never more than
   // MAX_EMAILS_PER_RUN so the run answers inside the 150 s request timeout.
-  const cap = Math.min(reqLimit == null ? envCap : Math.min(reqLimit, envCap), MAX_EMAILS_PER_RUN);
+  const perRunCap = Math.min(reqLimit == null ? envCap : Math.min(reqLimit, envCap), MAX_EMAILS_PER_RUN);
 
   if (send) {
     // A recap of a month that hasn't ended would undercount. Sydney calendar.
@@ -306,15 +308,20 @@ Deno.serve(async (req) => {
 
   let cands: Cand[];
   let done: SendRow[];
+  let emailsSentToday: number;
   try {
     cands = await fetchAllPages<Cand>((a, b) =>
       supabase.rpc("monthly_recap_candidates", { p_from: bounds.from, p_to: bounds.to }).range(a, b));
     done = await fetchAllPages<SendRow>((a, b) =>
       supabase.from("email_sends").select("id, student_id, recipient_email, status")
         .eq("kind", kind).eq("period_key", period).order("id", { ascending: true }).range(a, b));
+    // Emails already sent today, all kinds (_shared/sent_today.ts).
+    emailsSentToday = (await countSentToday(supabase, new Date())).all;
   } catch (e) {
     return json({ error: "read failed", detail: e instanceof Error ? e.message : String(e) }, 500);
   }
+  // What this run may send: the per-run cap, and what is left of the day's cap.
+  const cap = Math.max(0, Math.min(perRunCap, envCap - emailsSentToday));
   // ---- Group by RECIPIENT ADDRESS: one email per address per kind + period ----
   type Who = { id: string; name: string; first: string; isKid: boolean; n: number; self: boolean };
   type Addr = { email: string; guardianName: string; students: Who[] };
@@ -421,6 +428,7 @@ Deno.serve(async (req) => {
     return json({
       mode: "dry_run", kind, period, wrote: "nothing",
       cap_per_run: cap,
+      daily_cap: envCap, emails_sent_today_all_kinds: emailsSentToday,
       counts: {
         ...studentCounts,
         addresses: addrList.length,
@@ -501,6 +509,7 @@ Deno.serve(async (req) => {
   }
   return json({
     mode: "send", kind, period, cap_per_run: cap,
+    daily_cap: envCap, emails_sent_today_before_run: emailsSentToday,
     emails_sent: sent, emails_failed: failed, students_covered: studentsCovered,
     addresses_all_zero_classes: allZero, already_done: already,
     remaining, claimed_by_another_run: lostClaim,
