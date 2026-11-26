@@ -4722,6 +4722,25 @@ function _fmtJnyDate(d){
   if(mo<1||mo>12)return s;
   return months[mo-1]+' '+m[1];
 }
+// _fmtJnyMilestoneDate — the Journey timeline's milestone date. Same output as
+// _fmtJnyDate, EXCEPT a 'day'-precision ISO date that is not the head
+// instructor's "unknown" placeholder (_BELT_DATE_PLACEHOLDER) shows the day too:
+// "15 Nov 2026". No precision (legacy journey, Started BJJ, titles), 'month',
+// 'year' and free-text labels all fall straight through to _fmtJnyDate.
+// Only rTL uses this; every other _fmtJnyDate caller keeps month/year.
+function _fmtJnyMilestoneDate(d,precision){
+  // 'year': the bare year, even if handed a full ISO date (rTL normally gets it
+  // already cut to "YYYY" by _promoDisplayDate, which _fmtJnyDate passes through).
+  if(precision==='year'&&d!=null){const y=String(d).match(/^(\d{4})(?:-\d{2}){0,2}$/);if(y)return y[1];}
+  if(precision==='day'&&d!=null){
+    const m=String(d).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if(m&&m[0]!==_BELT_DATE_PLACEHOLDER){
+      const dy=parseInt(m[3],10),base=_fmtJnyDate(m[0]);
+      if(dy>=1&&dy<=31&&base&&base!==m[0])return dy+' '+base;
+    }
+  }
+  return _fmtJnyDate(d);
+}
 // ── FIX 1 — duration since a date, as {value, unit} ─────────────────────────
 // THE single source for every duration on the My-belt screen (in jiu-jitsu / at
 // myBJJ / this belt). No caller does its own date math.
@@ -4970,7 +4989,7 @@ function _jnyFromPromotions(subject){
     // source and _promoId ride along so a surface OUTSIDE rTL can tell an
     // academy-recorded promotion from one the student declared, and can delete
     // the declared one. rTL itself never reads either — its body is untouched.
-    return {belt:p.toBelt,label,date,done:true,source:p.source||null,_promoId:p._dbId||p.id||null};
+    return {belt:p.toBelt,label,date,datePrecision:p.datePrecision||null,done:true,source:p.source||null,_promoId:p._dbId||p.id||null};
   });
 }
 // ── Declared history — a student records the belts they earned before myBJJ ──
@@ -5602,7 +5621,7 @@ function rTL(journey,subject,opt){
     if(m._synthetic){
       // Non-belt life-event node ("Started BJJ", the only synthetic left): plain
       // dot + title + date, no belt visual / class count / "You are here" pill.
-      const _sd=_fmtJnyDate(m.date);
+      const _sd=_fmtJnyMilestoneDate(m.date,m.datePrecision);
       const _sicon='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/></svg>';
       return '<div class="tli"><div class="tldot" style="background:var(--bg);color:var(--text3);border:2px solid var(--border2)">'+_sicon+'</div>'
         +'<div class="tlb"'+((i===arr.length-1&&!nextNode)?' style="padding-bottom:4px"':'')+'>'
@@ -5612,7 +5631,7 @@ function rTL(journey,subject,opt){
     }
     const bl=beltDef(m.belt,subject&&subject.prog);const isFut=!m.done;const isTr=!!m.xfer;
     const isCur=useDerived?(i===curIdx):!!m.current;
-    const dateLbl=_fmtJnyDate(m.date);
+    const dateLbl=_fmtJnyMilestoneDate(m.date,m.datePrecision);
     // V2 — current item gets an outline "You are here" pill INLINE
     // with the title, and a single consolidated meta line with
     // U+00B7 (middle dot) joining date and class count. Class count
@@ -5720,7 +5739,7 @@ function rTL(journey,subject,opt){
     // wrongly light up "You are here"), and it is safe because a collapsed group
     // is never the current belt, so none of its indices can be curIdx.
     const head=beltItem||{
-      m:{belt:g.belt,label:beltDef(g.belt,subject&&subject.prog).label+' belt',date:stripes[0].m.date,done:true,_synthHeader:true},
+      m:{belt:g.belt,label:beltDef(g.belt,subject&&subject.prog).label+' belt',date:stripes[0].m.date,datePrecision:stripes[0].m.datePrecision,done:true,_synthHeader:true},
       i:stripes[0].i
     };
     // Any OTHER non-stripe row in the same belt group — two "White belt" entries
@@ -5728,7 +5747,7 @@ function rTL(journey,subject,opt){
     // v550 dropped them silently; they render as ordinary rows after the group.
     const spare=g.items.filter(x=>x!==head&&_degOf(x.m)===null);
     const list='<div id="'+gid+'" class="tlgrp" hidden>'
-      +stripes.map(x=>'<div class="tlgs">'+escHtml(x.m.label)+(_fmtJnyDate(x.m.date)?(' · '+_fmtJnyDate(x.m.date)):'')+'</div>').join('')
+      +stripes.map(x=>'<div class="tlgs">'+escHtml(x.m.label)+(_fmtJnyMilestoneDate(x.m.date,x.m.datePrecision)?(' · '+_fmtJnyMilestoneDate(x.m.date,x.m.datePrecision)):'')+'</div>').join('')
       +'</div>';
     // lastPad: the group owns the tail whenever any of its entries was the last
     // in `arr`, so the closing padding does not vanish with the hidden stripes.
