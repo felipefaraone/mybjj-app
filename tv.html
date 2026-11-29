@@ -462,6 +462,20 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;font-f
 .row .belt{display:block;width:5.6cqw;height:1.12cqw;border-radius:.12cqw;box-shadow:0 .1cqw .35cqw rgba(0,0,0,.4)}
 .pd .who .bmini{margin-top:.15cqw}
 .av.ini{text-transform:uppercase}
+/* 189: this week's curriculum (docs/mocks/tv-curriculum-week.html). Own cw- classes:
+   the global .col / .n rules above must not reach it. Colours come from --acc, so the
+   kids palette (.tv.kids) and the Christmas one (.tv.cup) apply as on every screen. */
+.cw{display:grid;grid-template-columns:1.55fr 1fr;gap:2.4cqw;height:100%}
+.cw-cols{display:grid;grid-template-columns:1fr 1fr;gap:1.6cqw;align-content:center;align-items:start;min-width:0}
+.cw-col{display:flex;flex-direction:column;gap:.8cqw;min-width:0}
+.cw-h{font:800 1.35cqw var(--display);letter-spacing:.24cqw;color:var(--acc);text-transform:uppercase;margin:0 0 .2cqw .3cqw}
+.cw-q{display:grid;grid-template-columns:3.4cqw 1fr;gap:1.1cqw;align-items:center;min-height:5.6cqw;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);border-radius:1.1cqw;padding:.8cqw 1.2cqw}
+.cw-n{width:3.4cqw;height:3.4cqw;border-radius:.9cqw;background:color-mix(in srgb,var(--acc) 22%,transparent);display:flex;align-items:center;justify-content:center;font:900 1.9cqw/1 var(--display);color:var(--acc)}
+.cw-t{font-size:1.6cqw;font-weight:600;line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.cw-more{font-size:1.2cqw;color:rgba(255,255,255,.6);margin-left:.4cqw}
+.cw .cd .cw-k{font:800 1.5cqw var(--display);letter-spacing:.2cqw;color:rgba(255,255,255,.75)}
+.cw .cd .big{font-size:11cqw}
+.cw-th{font:800 3.4cqw/1.02 var(--display);text-transform:uppercase;letter-spacing:.04cqw;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -846,13 +860,39 @@ function sRules(){
   }
   return `<div class="howto${rules.length>=6?' compact':''}"><div class="rl">${rows}</div>${panel}</div>`;
 }
+// 189: this week's curriculum, one audience per screen (P.curriculum.adult / .kids,
+// built by _tv_payload). Up to 4 topics per column, then "+ N more in the app".
+// Empty (and so skipped by usable()) when the block is missing.
+const CW_MAX=4;
+function cwOf(s){const c=P&&P.curriculum;return c?c[audOf(s)]||null:null;}
+function cwRange(w){
+  if(!w||!w.starts_on||!w.ends_on)return '';
+  const a=pd(w.starts_on),b=pd(w.ends_on);if(isNaN(a)||isNaN(b))return '';
+  return a.getDate()+(a.getMonth()!==b.getMonth()?' '+MS[a.getMonth()]:'')+' – '+b.getDate()+' '+MS[b.getMonth()];
+}
+function sCurric(s){
+  const w=cwOf(s);if(!w)return '';
+  const list=v=>(Array.isArray(v)?v:[]).map(x=>String(x==null?'':x).trim()).filter(Boolean);
+  const col=(lbl,arr,i0)=>{if(!arr.length)return '';const sh=arr.slice(0,CW_MAX),more=arr.length-sh.length;
+    return `<div class="cw-col"><div class="cw-h in" style="--i:${i0}">${esc(lbl)}</div>`
+      +sh.map((t,i)=>`<div class="cw-q in" style="--i:${i0+i+1}"><div class="cw-n">${i+1}</div><div class="cw-t">${esc(t)}</div></div>`).join('')
+      +(more>0?`<div class="cw-more in" style="--i:${i0+CW_MAX+1}">+ ${esc(more)} more in the app</div>`:'')+'</div>';};
+  const cols=col('Stand up',list(w.stand_up),0)+col('Ground',list(w.ground),1);
+  const theme=String(w.theme==null?'':w.theme).trim();
+  if(!theme&&!cols)return '';
+  const r=cwRange(w);
+  return `<div class="cw">${cols?`<div class="cw-cols">${cols}</div>`:'<div></div>'}<div class="cd in" style="--i:2">${xmas()?GIFT:''}`
+    +`<div class="cw-k">WEEK</div><div class="big">${esc(w.week)}</div><div class="cw-k">OF ${esc(w.of)}${r?' · '+esc(r.toUpperCase()):''}</div>`
+    +(theme?`<div class="cw-th">${esc(theme)}</div>`:'')+'</div></div>';
+}
 const SCR={race_adults:()=>sRace('adult'),race_kids:()=>sRace('kids'),chase_adults:()=>sChase('adult'),chase_kids:()=>sChase('kids'),
   battle:()=>sBattle(),battle_adults:()=>sBattle('adult'),battle_kids:()=>sBattle('kids'),
   rules:sRules,feed:()=>sFeed(),feed_adults:()=>sFeed('adult'),feed_kids:()=>sFeed('kids'),gi_nogi:sGi,last_results:sLast,
   last_results_adult:()=>sLastAud('adult'),last_results_kids:()=>sLastAud('kids'),
   up_next_adult:()=>sUpNext('adult'),up_next_kids:()=>sUpNext('kids'),up_next_all:()=>sUpNext('all'),
   cup_over_adult:()=>sCupOver('adult'),cup_over_kids:()=>sCupOver('kids'),
-  cup_champions_adult:()=>sCupChamps('adult'),cup_champions_kids:()=>sCupChamps('kids')};
+  cup_champions_adult:()=>sCupChamps('adult'),cup_champions_kids:()=>sCupChamps('kids'),
+  curriculum_week_adults:()=>sCurric('curriculum_week_adults'),curriculum_week_kids:()=>sCurric('curriculum_week_kids')};   // 189
 function monthName(){const d=pd(isEvent()?today():(comp().period_from||today()));return MFULL[d.getMonth()];}
 function title(s){
   const c=comp();
@@ -863,6 +903,7 @@ function title(s){
   if(/^cup_champions_/.test(s))return 'Cup champions';
   if(/^cup_over_/.test(s))return P.cup&&P.cup.phase==='published'?(P.cup.name||'The Cup')+' in numbers':'The Cup is over';
   if(s==='rules')return 'How to score';
+  if(/^curriculum_week_/.test(s))return 'This week on the mats';                   // 189
   if(/^feed/.test(s))return 'Latest points';
   if(s==='gi_nogi')return 'Top in Gi and No-Gi';
   if(/^last_results/.test(s)){const d=pd(P.last_results.month_start);return MFULL[d.getMonth()]+' race';}
@@ -872,6 +913,7 @@ function sub(s){
   const c=comp(),t=today();
   if(/^battle/.test(s)){const pr=battlePair(s==='battle_kids'?'kids':'adult');return (s==='battle_kids'?'Kids · ':s==='battle_adults'?'Adults · ':'')+(pr?pr.h.unit+' vs '+pr.o.unit:'');}
   if(/^cup_/.test(s))return audLabel(audOf(s))+(/^cup_over_/.test(s)&&!(P.cup&&P.cup.phase==='published')?' · final results coming soon':' · final results');
+  if(/^curriculum_week_/.test(s)){const w=cwOf(s);return audLabel(audOf(s))+(w?' · Week '+w.week+' of '+w.of:'');}   // 189
   if(/^up_next_/.test(s)){const k=s.slice(8),b=upBlock(k);return (k==='kids'?'Kids':k==='all'?'Adults and kids':'Adults')+(b&&b.starts_at?' · starts '+hm12(b.starts_at):'');}
   if(s==='last_results')return 'Last month';
   if(/^last_results_/.test(s))return audLabel(audOf(s))+' · last month';
