@@ -16,7 +16,10 @@
 --      Wednesday anchor, length 0 (-> 18) and -3 (-> 1), no anchor.
 --   C  the curriculum block: week found through a row with week_start set;
 --      {t, video} and text items, blanks dropped; week / of / starts_on / ends_on;
---      tie-break week_start nulls first, then created_at; Kids / adult tag
+--      tie-break week_start nulls first, then created_at (only when programme_weeks
+--      has no unique constraint on (unit_id, week_index): production has one,
+--      programme_weeks_unit_id_week_index_key, so two rows of one week cannot exist
+--      there and the line reads "skip", counted neither pass nor fail); Kids / adult tag
 --      routing; skipped with no anchor, no row, empty content; a non-array
 --      stand_up is read as empty.
 --   D  playlist: the curriculum screens sit right after that audience's chase
@@ -29,6 +32,16 @@
 -- Fixtures: units named 'zz189 ...', one tv_screens row, programme_weeks rows,
 -- two classes, two divisions in the active monthly race with four members and
 -- their attendance, all on the fixture unit only.
+--
+-- Built and tested on a local rebuild (the numbered migrations replayed), which
+-- needs stand-ins for live objects the repo does not create:
+--   tables   trial_sessions, class_exceptions
+--   columns  classes.level, classes.uniform; students.grade, gi_grade, nogi_grade
+--   shape    programme_weeks.week_start nullable;
+--            programme_weeks unique (unit_id, week_index)
+--            (programme_weeks_unit_id_week_index_key);
+--            attendance_student_class_date_uniq; students_select policy for public
+--   function search_students_all_units (supabase/_snapshot_search_students_all_units.sql)
 
 do $v189$
 declare
@@ -39,6 +52,7 @@ declare
   p jsonb; q jsonb; scr_a text[]; scr_b text[]; k text; x record; bad text; n integer;
   ids jsonb := '{}'::jsonb;
   mc uuid; sid uuid; aud text; i integer;
+  uq text;                                -- name of a unique constraint on programme_weeks (unit_id, week_index), if any
 begin
   -- ---------------------------------------------------------------- A
   c := coalesce((md5((select prosrc from pg_proc where oid = to_regprocedure('public._tv_payload(uuid, date, time)'))) = 'c4a6ad42f787b97edf6d34e5130f275a'), false);
@@ -833,6 +847,15 @@ $function$;$f181$;
   c := coalesce((p -> 'curriculum' -> 'kids' = p -> 'curriculum' -> 'adult'), false);
   if c then npass := npass + 1; else nfail := nfail + 1; end if;
   out := out || E'\n  ' || case when c then 'pass  ' else 'FAIL  ' end || 'no tags -> both audiences';
+  select k.conname into uq
+    from pg_constraint k
+   where k.conrelid = 'public.programme_weeks'::regclass and k.contype in ('u', 'p')
+     and (select array_agg(a.attname::text order by a.attname) from pg_attribute a
+           where a.attrelid = k.conrelid and a.attnum = any (k.conkey)) = array['unit_id', 'week_index']
+   limit 1;
+  if uq is not null then
+    out := out || E'\n  skip  tie-break between two rows of one week: skipped: unique constraint present (' || uq || ')';
+  else
   insert into public.programme_weeks (unit_id, week_index, week_start, theme, programs, stand_up, ground, created_at)
     values (u, 17, null, 'Newer null-start row', '{}', '[]', '["x"]', now()) returning id into r2;
   insert into public.programme_weeks (unit_id, week_index, week_start, theme, programs, stand_up, ground, created_at)
@@ -842,6 +865,7 @@ $function$;$f181$;
   if c then npass := npass + 1; else nfail := nfail + 1; end if;
   out := out || E'\n  ' || case when c then 'pass  ' else 'FAIL  ' end || 'tie-break: week_start nulls first, then the oldest created_at: ' || coalesce(p -> 'curriculum' -> 'adult' ->> 'theme', 'null');
   delete from public.programme_weeks where id in (r2, r3);
+  end if;
   update public.programme_weeks set programs = '{Kids}' where id = r1;
   p := public._tv_payload(scr, d, t0);
   scr_a := array(select e ->> 'screen' from jsonb_array_elements(p -> 'playlist') e);
