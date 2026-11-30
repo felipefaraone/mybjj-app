@@ -462,6 +462,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;font-f
 .row .belt{display:block;width:5.6cqw;height:1.12cqw;border-radius:.12cqw;box-shadow:0 .1cqw .35cqw rgba(0,0,0,.4)}
 .pd .who .bmini{margin-top:.15cqw}
 .av.ini{text-transform:uppercase}
+/* 190: [hidden] wins over the display of .rp, .cw-more and the rest */
+.tv [hidden]{display:none!important}
 /* 189: this week's curriculum (docs/mocks/tv-curriculum-week.html). Own cw- classes:
    the global .col / .n rules above must not reach it. Colours come from --acc, so the
    kids palette (.tv.kids) and the Christmas one (.tv.cup) apply as on every screen. */
@@ -639,6 +641,16 @@ function titleBelt(){
 
 /* ---------- state ---------- */
 let TOKEN=null,P=null,list=[],idx=-1,dwell=15000,dwellStart=0,inflight=false;
+// 190: this file's build. BUMP IT WITH EVERY CHANGE TO tv.html: a TV that has the
+// page open (or a player that cached it) checks the published file every 10
+// minutes and reloads at the end of a show when the build there is different.
+const TV_BUILD='tv190';
+const BUILD_RE=new RegExp('const TV_'+'BUILD=\'([A-Za-z0-9._-]+)\'');
+const BUILD_EVERY_MS=10*60000;
+let buildNext=0,buildNew=null;
+// 190: test aid. ?only=<screen> (with the screen's normal t= token) plays just that
+// screen, in a loop. Nothing changes on screen without it.
+const ONLY=(()=>{try{const v=new URL(location.href).searchParams.get('only');return v&&/^[a-z0-9_]{1,40}$/.test(v)?v:null;}catch(_){return null;}})();
 const comp=()=>(P&&P.competition)||null;
 const xmas=()=>!!(P&&P.theme==='christmas');
 const isEvent=()=>!!(comp()&&comp().kind==='event');
@@ -704,8 +716,8 @@ function sRace(aud){
     return `<div class="pd ${cls}"><div class="who in" style="--i:${i}">${isEvent()&&cls==='p1'?STAR:''}${tags(p,aud,true)}<div class="duo${cls==='p1'?'':' tight'}">
       <div class="col st">${avat(st,sm,true,kid)}<div class="nm2">${esc(tvName(st))}</div>${beltOf(st,120,'bm2')}<div class="sub">STAFF · ${esc(fmt(st.points))}</div></div>
       <div class="col">${avat(p,big,true,kid)}<div class="nm2 main">${esc(tvName(p))}</div>${beltOf(p,160,'bm2')}</div></div></div>${blk(p,h,i)}</div>`;};
-  const rest=v.filter(p=>!onPod.has(p)).slice(0,7);
-  return `<div class="race"><div class="podium">${pd(t[1],'p2',40,1)}${pd(t[0],'p1',52,0)}${pd(t[2],'p3',30,2)}</div><div class="list">${rest.map(row).join('')}</div></div>`;
+  const rest=v.filter(p=>!onPod.has(p));   // 190: fitRows trims to the height
+  return `<div class="race"><div class="podium">${pd(t[1],'p2',40,1)}${pd(t[0],'p1',52,0)}${pd(t[2],'p3',30,2)}</div><div class="list" data-fit=".row">${rest.map(row).join('')}</div></div>`;
 }
 function chaseTitle(c){
   if(!c)return 'Fight for first';
@@ -733,7 +745,7 @@ function sChase(aud){
 }
 function sGi(){
   const g=P.gi_nogi;if(!g)return '';
-  const col=(k,l,rows)=>`<div class="col"><h3 class="in" style="--i:0">${l}</h3>${(rows||[]).map((p,i)=>`<div class="row in${i===0?' first':''}" style="--i:${i+1}"><span class="pos">${i+1}</span>${avat(p,2.8,false,false)}<span class="nm"><span class="tx">${esc(tvName(p))}</span>${beltOf(p,140,'rbelt')}${p.staff?'<span class="tag staff">STAFF</span>':''}</span><span class="n">${count(p[k])}</span></div>`).join('')}</div>`;
+  const col=(k,l,rows)=>`<div class="col" data-fit=".row"><h3 class="in" style="--i:0">${l}</h3>${(rows||[]).map((p,i)=>`<div class="row in${i===0?' first':''}" style="--i:${i+1}"><span class="pos">${i+1}</span>${avat(p,2.8,false,false)}<span class="nm"><span class="tx">${esc(tvName(p))}</span>${beltOf(p,140,'rbelt')}${p.staff?'<span class="tag staff">STAFF</span>':''}</span><span class="n">${count(p[k])}</span></div>`).join('')}</div>`;
   return `<div class="two">${col('gi','GI',g.gi)}${col('nogi','NO-GI',g.nogi)}</div>`;
 }
 // 181: a class challenge win names the challenge (the server's challenge_text),
@@ -746,10 +758,10 @@ function feedWhat(x){
   return FEED_W[x.key]||x.label||'';
 }
 function sFeed(only){
-  const f=(P.feed||[]).filter(x=>!only||x.audience===only).slice(0,5);if(!f.length)return '';
+  const f=(P.feed||[]).filter(x=>!only||x.audience===only);if(!f.length)return '';   // 190: no fixed count, fitRows trims to the height
   // 181: every row has the belt beside the name and one fixed height; a
   // challenge text (cc) may take two lines, so no row and no points column moves
-  return `<div class="feed">${f.map((x,i)=>{const cc=x.key==='class_challenge'&&!!x.challenge_text;
+  return `<div class="feed" data-fit=".fi">${f.map((x,i)=>{const cc=x.key==='class_challenge'&&!!x.challenge_text;
     return `<div class="fi in${cc?' cc':''}" style="--i:${i}">${avat(x,4.2,false,x.audience==='kids')}<div class="w"><div class="nb"><b>${esc(tvName(x))}</b>${beltOf(x,160,'fbelt')}</div><span>${esc(feedWhat(x)+' · '+dowDM(x.date))}</span></div><div class="p">+${esc(fmt(x.points))}</div></div>`;}).join('')}</div>`;
 }
 // 158: each gym's badge and colour, the same on every TV (by unit name)
@@ -791,7 +803,7 @@ function sUpNext(k){
   const b=upBlock(k);if(!b)return '';
   const people=Array.isArray(b.people)?b.people:[];
   const here=Number(b.here)||0,way=Number(b.on_the_way)||0,total=Math.max(here+way,people.length);
-  const cap=30,shown=people.slice(0,total>cap?cap-1:cap);
+  const shown=people;   // 190: no fixed cap, fitRows trims to the height and fills in "+N more"
   const big=total<=12,cols=big?4:total<=20?5:6;
   const head=(here>0?`<div class="rh in" style="--i:0"><b>${here}</b><span>HERE</span></div>`:'')
     +(here>0&&way>0?'<div class="rsep"></div>':'')
@@ -803,8 +815,8 @@ function sUpNext(k){
   const chal=c?`<div class="tvch in" style="--i:2"><svg viewBox="0 0 24 24"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg><div class="tx"><div class="k">${eve?'TONIGHT\'S CHALLENGE':'TODAY\'S CHALLENGE'}</div><div class="t">${esc(c.text)}</div></div><div class="pts">+${esc(fmt(c.points))}</div></div>`:'';
   const cards=shown.map((p,i)=>{const h=p.status==='here';
     return `<div class="rp${h?'':' exp'} in" style="--i:${Math.min(i+3,14)}"><div class="rav">${avat(p,big?4.8:3.6,false,k==='kids')}${h?'<i class="ck"></i>':''}</div><div class="tx"><b>${esc(tvName(p))}</b>${beltOf(p,160,'bm')}</div></div>`;}).join('')
-    +(total>shown.length?`<div class="rp more in" style="--i:14">+${total-shown.length} more</div>`:'');
-  return `<div class="roster${chal?' ch':''}"><div class="rhead">${head}${cls}</div>${chal}<div class="rgrid${big?' lg':''}" style="--cols:${cols}">${cards||'<span class="empty">Nobody on the list yet</span>'}</div></div>`;
+    +`<div class="rp more in" style="--i:14" data-fit-more="+{n} more"${total>shown.length?'':' hidden'}>+${total-shown.length} more</div>`;
+  return `<div class="roster${chal?' ch':''}"><div class="rhead">${head}${cls}</div>${chal}<div class="rgrid${big?' lg':''}" style="--cols:${cols}" data-fit=".rp:not(.more)" data-fit-total="${total}">${cards||'<span class="empty">Nobody on the list yet</span>'}</div></div>`;
 }
 function sLast(){
   const L=P.last_results;if(!L)return '';
@@ -858,12 +870,12 @@ function sRules(){
     const end=c.period_to||t,left=Math.max(1,dayDiff(t,end)+1),nx=pd(end);nx.setDate(nx.getDate()+1);
     panel=`<div class="cd in" style="--i:2"><div class="big">${left}</div><div class="k">${left===1?'DAY LEFT':'DAYS LEFT'}</div><p>Most points on ${pd(end).getDate()} ${MS[pd(end).getMonth()]} wins. Back to zero on 1 ${MS[nx.getMonth()]}.</p></div>`;
   }
-  return `<div class="howto${rules.length>=6?' compact':''}"><div class="rl">${rows}</div>${panel}</div>`;
+  return `<div class="howto${rules.length>=6?' compact':''}"><div class="rl" data-fit=".rule">${rows}</div>${panel}</div>`;
 }
 // 189: this week's curriculum, one audience per screen (P.curriculum.adult / .kids,
-// built by _tv_payload). Up to 4 topics per column, then "+ N more in the app".
+// built by _tv_payload). Every topic is rendered; fitRows keeps the ones that fit
+// the screen and fills in "+ N more in the app" (190).
 // Empty (and so skipped by usable()) when the block is missing.
-const CW_MAX=4;
 function cwOf(s){const c=P&&P.curriculum;return c?c[audOf(s)]||null:null;}
 function cwRange(w){
   if(!w||!w.starts_on||!w.ends_on)return '';
@@ -873,10 +885,10 @@ function cwRange(w){
 function sCurric(s){
   const w=cwOf(s);if(!w)return '';
   const list=v=>(Array.isArray(v)?v:[]).map(x=>String(x==null?'':x).trim()).filter(Boolean);
-  const col=(lbl,arr,i0)=>{if(!arr.length)return '';const sh=arr.slice(0,CW_MAX),more=arr.length-sh.length;
-    return `<div class="cw-col"><div class="cw-h in" style="--i:${i0}">${esc(lbl)}</div>`
-      +sh.map((t,i)=>`<div class="cw-q in" style="--i:${i0+i+1}"><div class="cw-n">${i+1}</div><div class="cw-t">${esc(t)}</div></div>`).join('')
-      +(more>0?`<div class="cw-more in" style="--i:${i0+CW_MAX+1}">+ ${esc(more)} more in the app</div>`:'')+'</div>';};
+  const col=(lbl,arr,i0)=>{if(!arr.length)return '';
+    return `<div class="cw-col" data-fit=".cw-q" data-fit-total="${arr.length}"><div class="cw-h in" style="--i:${i0}">${esc(lbl)}</div>`
+      +arr.map((t,i)=>`<div class="cw-q in" style="--i:${Math.min(i0+i+1,12)}"><div class="cw-n">${i+1}</div><div class="cw-t">${esc(t)}</div></div>`).join('')
+      +`<div class="cw-more in" style="--i:12" data-fit-more="+ {n} more in the app" hidden></div></div>`;};
   const cols=col('Stand up',list(w.stand_up),0)+col('Ground',list(w.ground),1);
   const theme=String(w.theme==null?'':w.theme).trim();
   if(!theme&&!cols)return '';
@@ -932,6 +944,38 @@ function countUp(root){if(RM)return;root.querySelectorAll('.cnt').forEach(el=>{c
   const f=()=>{const k=Math.min(1,Math.max(0,(performance.now()-t0)/d)),e=1-Math.pow(1-k,3);el.textContent=k<1?String(Math.round(from+(to-from)*e)):fmt(to);if(k<1)requestAnimationFrame(f);};
   el.textContent=String(Math.round(from));requestAnimationFrame(f);setTimeout(()=>{el.textContent=fmt(to);},d+200);});}
 
+/* ---------- 190: list screens keep only the rows that fit ---------- */
+// A list container carries data-fit="<row selector>" (and, for a "+N more" line,
+// data-fit-total="<all rows>" plus a [data-fit-more="... {n} ..."] child). After
+// the screen is laid out, rows are taken off the end, from the container with the
+// most rows left, until every row of every container lies inside the stage
+// (between the header and the bar). Positions come from offsetTop / offsetHeight,
+// so the entry animations' transforms do not count. At least one row stays.
+function fitTop(e,root){let y=0;for(let n=e;n&&n!==root;n=n.offsetParent)y+=n.offsetTop;return y;}
+function fitsIn(root){
+  const H=root.clientHeight;if(!H)return true;
+  for(const e of root.querySelectorAll('[data-fit] > *')){
+    if(e.hidden||e.offsetParent===null)continue;
+    const t=fitTop(e,root);if(t<-1||t+e.offsetHeight>H+1)return false;
+  }
+  return true;
+}
+function fitMore(b){
+  const m=b.querySelector('[data-fit-more]');if(!m)return;
+  const n=(Number(b.dataset.fitTotal)||0)-b.querySelectorAll(b.dataset.fit).length;
+  if(n>0){m.textContent=m.dataset.fitMore.replace('{n}',String(n));m.hidden=false;}else m.hidden=true;
+}
+function fitRows(root){
+  const boxes=[...root.querySelectorAll('[data-fit]')];if(!boxes.length)return;
+  boxes.forEach(fitMore);
+  for(let guard=0;guard<300&&!fitsIn(root);guard++){
+    let best=null,most=1;
+    boxes.forEach(b=>{const k=b.querySelectorAll(b.dataset.fit).length;if(k>most){most=k;best=b;}});
+    if(!best)break;
+    const rows=best.querySelectorAll(best.dataset.fit);rows[rows.length-1].remove();fitMore(best);
+  }
+}
+
 /* ---------- rotation: one 90 s cycle per playlist ---------- */
 function paint(s){
   let html='';try{html=SCR[s]();}catch(e){html='';}
@@ -939,6 +983,8 @@ function paint(s){
   const stage=$('stage'),old=stage.querySelector('.scr.on');
   stage.querySelectorAll('.scr').forEach(x=>{if(x!==old)x.remove();});
   stage.appendChild(el);
+  fitRows(el);                                                              // 190
+  if(document.fonts&&document.fonts.status!=='loaded')document.fonts.ready.then(()=>{if(el.parentNode)fitRows(el);});
   if(old){old.classList.remove('on');old.classList.add('out');setTimeout(()=>{if(old.parentNode)old.remove();},460);}
   $('tv').classList.toggle('kids',audOf(s)==='kids');
   void el.offsetWidth;el.classList.add('on');
@@ -977,13 +1023,16 @@ function pickShow(all){
 }
 function dots(){$('dots').innerHTML=list.map((_,k)=>`<span class="dot${k<idx?' done':''}"><i id="dt${k}"></i></span>`).join('');}
 function startCycle(){
-  list=P?pickShow(usable(P.playlist)):[];
-  if(!P||!list.length){showBoot();return;}
+  list=P?(ONLY?usable([{screen:ONLY,seconds:90}]):pickShow(usable(P.playlist))):[];   // 190: ?only
+  if(!P||!list.length){showBoot();if(ONLY&&P)$('bootUnit').textContent='Nothing to show on '+ONLY+' right now';return;}
   hideBoot();idx=-1;next();
 }
 function next(){
   idx++;
-  if(idx>=list.length){bumpShow();fetchPayload();startCycle();return;}   // start of a cycle: the next show, refetch
+  if(idx>=list.length){
+    if(buildNew&&reloadForBuild())return;                                   // 190: a newer tv.html is published
+    bumpShow();fetchPayload();checkBuild();startCycle();return;            // start of a cycle: the next show, refetch
+  }
   paint(list[idx].screen);dwell=list[idx].seconds*1000;dwellStart=performance.now();dots();
 }
 function tick(){
@@ -1060,6 +1109,27 @@ async function fetchPayload(){
   }catch(_){/* offline: keep the last payload on screen */}
   finally{inflight=false;}
 }
+// 190: is a newer tv.html published? Fetched with a throwaway query and no-store,
+// so neither the player's cache nor the CDN's copy of this URL answers. The token
+// is never in this request. Any failure: try again next time.
+async function checkBuild(){
+  if(buildNew||performance.now()<buildNext||!/^https?:$/.test(location.protocol))return;
+  buildNext=performance.now()+BUILD_EVERY_MS;
+  try{
+    const r=await fetch(location.pathname+'?build='+Date.now(),{cache:'no-store',referrerPolicy:'no-referrer'});
+    if(!r.ok)return;
+    const m=(await r.text()).match(BUILD_RE);
+    if(m&&m[1]!==TV_BUILD)buildNew=m[1];
+  }catch(_){}
+}
+// Reload between shows. The URL carries the token again (boot() takes it off the
+// address bar at once), so a player without working storage still has it, plus
+// ?v=<build> so the reload cannot be answered from a cache, and ?only if set.
+function reloadForBuild(){
+  if(!TOKEN)return false;
+  const q=new URLSearchParams();q.set('t',TOKEN);q.set('v',buildNew);if(ONLY)q.set('only',ONLY);
+  try{location.replace(location.pathname+'?'+q.toString());return true;}catch(_){return false;}
+}
 function boot(){
   bumpShow();                                                  // 160: a page load is a new show
   $('bootCrest').src=$('crest').src;
@@ -1075,6 +1145,7 @@ function boot(){
   setInterval(fetchPayload,REFRESH_MS);
   setInterval(tick,200);
   setInterval(clock,1000);clock();
+  buildNext=performance.now()+60000;                                         // 190: first build check after a minute
   // a player that hides the page during its video and shows it again: start a fresh cycle
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){fetchPayload();if(P)startCycle();}});
 }
