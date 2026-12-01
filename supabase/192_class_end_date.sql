@@ -50,20 +50,22 @@
 --      ends_on would show on every future Mon / Wed / Fri. active goes back to
 --      true in a later step, once the app that reads ends_on is live.
 --
--- NOT HERE (stopped, see the Phase A report): public_timetable. Its live
--- pg_get_viewdef md5 (3e2c3a96...) is not the repo's (88) as printed by this
--- replica, so its live text is not known; it is rewritten (ends_on as the last
--- column, hidden when _class_next_on(c, Sydney today) is null) in its own
--- migration once the live definition is in hand. Until then nothing changes
--- for trial.html / the embed: the only rows with an ends_on are the three
--- above, and they stay active = false, which the view already hides.
+--   6. public.public_timetable (trial.html, the WordPress embed): the live
+--      definition (pg_get_viewdef md5 3e2c3a96..., read 1 Dec on 17.6) with two
+--      changes only: WHERE also needs a session left from Sydney today
+--      (_class_next_on(c, Sydney today) is not null), and ends_on is appended as
+--      the LAST column. Every other column, expression, alias and the order are
+--      the live text's; owner, ACL and options unchanged (checked). The view
+--      runs as its owner, so anon reads it as before; anon calls _class_next_on
+--      (a function in a view is called with the caller's rights), hence its grant.
 --
 -- Preflight: function body md5 is the live text or already this 192 text:
 --   _classes_on_day        347289cbe6def37d4b21a7fd4422f612 -> a7b735b12907b8d2c3fe9684e3c87385
 --   _class_challenge_for   29bfef218577731a71157f4cf449cd08 -> 1285d5349dfff5f7c2523eea1e093474
 --   class_challenge_save   5338ef2954d6868facd9946b26dff72e -> 1f85b534258796af6a0359e1110a0bd3
+--   public_timetable   3e2c3a9610478c799d75f767204aefa2 -> 6fae4a1a0c4d6a0040875b0dc1bf955e (pg_get_viewdef)
 --   ends_on, if present, is a date; the three backfill ids all exist.
--- After: the md5s on the right; owner, ACL, SECURITY DEFINER, volatility,
+-- After: the md5s on the right; public_timetable's columns = the 13 live ones + ends_on; owner, ACL, SECURITY DEFINER, volatility,
 --   search_path, language and signature of each unchanged (checked).
 -- Re-running it changes nothing.
 --
@@ -89,6 +91,12 @@ begin
   end if;
   if (select count(*) from public.classes where id in ('fb78364d-0de4-4550-abaf-6b51cbccb611', '3b49597d-c678-4341-8875-2eef6057ef8d', 'eec92fbf-0ce5-45ae-b5af-d031f77ea296')) <> 3 then
     raise exception '192 preflight: the three Camperdown 11am Beginner classes are not all there';
+  end if;
+  v := md5(pg_get_viewdef('public.public_timetable'::regclass));
+  if v = '6fae4a1a0c4d6a0040875b0dc1bf955e' then
+    raise notice '192 preflight: public_timetable is already the 192 view';
+  elsif v <> '3e2c3a9610478c799d75f767204aefa2' then
+    raise exception '192 preflight: public_timetable viewdef md5 is %, not the live 3e2c3a9610478c799d75f767204aefa2 (nor 192''s 6fae4a1a0c4d6a0040875b0dc1bf955e); stop and compare', v;
   end if;
 end $$;
 
@@ -347,6 +355,58 @@ begin
        from public.classes where id in ('fb78364d-0de4-4550-abaf-6b51cbccb611', '3b49597d-c678-4341-8875-2eef6057ef8d', 'eec92fbf-0ce5-45ae-b5af-d031f77ea296'));
 end $$;
 
+-- 6. public_timetable: the live text, plus the session-left filter and ends_on last
+create temp table view192 on commit drop as
+  select c.relowner, c.relacl::text as acl, c.reloptions::text as opts from pg_class c where c.oid = 'public.public_timetable'::regclass;
+
+create or replace view public.public_timetable as
+ SELECT c.unit_id,
+    u.name AS unit_name,
+    c.day_of_week,
+        CASE c.day_of_week
+            WHEN 0 THEN 'Sunday'::text
+            WHEN 1 THEN 'Monday'::text
+            WHEN 2 THEN 'Tuesday'::text
+            WHEN 3 THEN 'Wednesday'::text
+            WHEN 4 THEN 'Thursday'::text
+            WHEN 5 THEN 'Friday'::text
+            WHEN 6 THEN 'Saturday'::text
+            ELSE NULL::text
+        END AS day_name,
+    to_char((c."time")::interval, 'HH12:MI AM'::text) AS start_time,
+    c."time" AS start_time_raw,
+    c.duration_minutes,
+    c.audience,
+    c.type AS type_code,
+        CASE
+            WHEN (c.uniform IS NULL) THEN
+            CASE lower(c.type)
+                WHEN 'nogi'::text THEN 'No-Gi'::text
+                WHEN 'gi'::text THEN 'Gi'::text
+                WHEN 'alev'::text THEN 'All Levels'::text
+                WHEN 'beg'::text THEN 'Beginners'::text
+                WHEN 'adv'::text THEN 'Advanced'::text
+                WHEN 'fund'::text THEN 'Fundamentals'::text
+                WHEN 'mma'::text THEN 'MMA'::text
+                WHEN 'jmma'::text THEN 'Junior MMA'::text
+                WHEN 'jun'::text THEN 'Juniors'::text
+                WHEN 'mini'::text THEN 'Mini Champs'::text
+                WHEN 'omat'::text THEN 'Open Mat'::text
+                ELSE initcap(c.type)
+            END
+            WHEN (c.uniform = 'Mixed'::text) THEN COALESCE(c.level, 'Open Mat'::text)
+            WHEN ((c.level IS NULL) OR (c.level = c.uniform)) THEN c.uniform
+            ELSE ((c.uniform || ' · '::text) || c.level)
+        END AS type_label,
+    c.id AS class_id,
+    c.uniform,
+    c.level,
+    c.ends_on
+   FROM (classes c
+     JOIN units u ON ((u.id = c.unit_id)))
+  WHERE (c.active IS TRUE) AND (public._class_next_on(c, (now() AT TIME ZONE 'Australia/Sydney'::text)::date) IS NOT NULL)
+  ORDER BY c.day_of_week, c."time";
+
 do $$
 declare r record; v text;
 begin
@@ -378,6 +438,19 @@ end $$;
 
 do $$
 begin
+  if md5(pg_get_viewdef('public.public_timetable'::regclass)) is distinct from '6fae4a1a0c4d6a0040875b0dc1bf955e' then
+    raise exception '192: public_timetable viewdef md5 is %, not 6fae4a1a0c4d6a0040875b0dc1bf955e', md5(pg_get_viewdef('public.public_timetable'::regclass));
+  end if;
+  if (select string_agg(attname || ' ' || format_type(atttypid, atttypmod), ', ' order by attnum) from pg_attribute where attrelid = 'public.public_timetable'::regclass and attnum > 0 and not attisdropped) is distinct from 'unit_id uuid, unit_name text, day_of_week smallint, day_name text, start_time text, start_time_raw time without time zone, duration_minutes integer, audience text, type_code text, type_label text, class_id uuid, uniform text, level text, ends_on date' then
+    raise exception '192: public_timetable columns are %', (select string_agg(attname || ' ' || format_type(atttypid, atttypmod), ', ' order by attnum) from pg_attribute where attrelid = 'public.public_timetable'::regclass and attnum > 0 and not attisdropped);
+  end if;
+  if not exists (select 1 from pg_class c, view192 s where c.oid = 'public.public_timetable'::regclass
+                  and c.relowner = s.relowner and c.relacl::text is not distinct from s.acl
+                  and c.reloptions::text is not distinct from s.opts) then
+    raise exception '192: public_timetable owner, ACL or options changed';
+  end if;
+  raise notice '192: public_timetable viewdef md5 %; 14 columns (ends_on last); owner / ACL / options unchanged: %',
+    md5(pg_get_viewdef('public.public_timetable'::regclass)), (select relacl::text from pg_class where oid = 'public.public_timetable'::regclass);
   if (select data_type from information_schema.columns
        where table_schema = 'public' and table_name = 'classes' and column_name = 'ends_on') is distinct from 'date' then
     raise exception '192: classes.ends_on missing';

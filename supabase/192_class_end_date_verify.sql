@@ -6,7 +6,7 @@
 -- attendance and trial fixtures included).
 -- The first line is the verdict: "V192 PASS (n checks, rolled back)" only when
 -- every check passed and there was at least one; otherwise "V192 FAIL". An
--- empty report is a FAIL. A "skip" line is neither a pass nor a fail.
+-- empty report is a FAIL.
 --
 -- T = Sydney today, X = its weekday. Fixture unit Zz192 A:
 --   kE  Adults, day X, 23:50, ends_on = T   (its last session is today)
@@ -26,7 +26,9 @@
 -- date after ends_on and a weekly challenge with no session left;
 -- classes_with_history: grants, anon refused, who may call, what it returns;
 -- the three backfilled Camperdown rows.
--- public_timetable is not part of 192 (its live text is not known): one skip line.
+-- public_timetable (Zz192 C, read as anon): ended yesterday hidden, ending today
+-- shown, ending in the future shown with its ends_on, no ends_on shown with
+-- null, the three backfilled rows hidden; 13 live columns + ends_on; ACL as live.
 -- On the pre-192 state (or after the rollback) it stops at the state checks: FAIL.
 
 do $$
@@ -35,7 +37,7 @@ declare
   T  date := (now() at time zone syd)::date;
   wdx  integer := extract(dow from (now() at time zone syd)::date)::integer;
   wdy  integer := (extract(dow from (now() at time zone syd)::date)::integer + 3) % 7;
-  u  uuid; u2 uuid;
+  u  uuid; u2 uuid; u3 uuid; vY uuid; vT uuid; vF uuid; vN uuid;
   uI uuid := gen_random_uuid(); uS uuid := gen_random_uuid(); uO uuid := gen_random_uuid(); uI2 uuid := gen_random_uuid();
   st uuid; kE uuid; kN uuid; kH uuid; kA uuid; kB uuid; kT uuid; kP uuid; ev uuid; scr uuid;
   v text; w text; p jsonb; d date; n integer; ts boolean;
@@ -65,6 +67,9 @@ begin
                  ('public._classes_in_window(uuid, date, time)', 'ee320f5543505c0536f8ac8b31a112ea', 'live, untouched'),
                  ('public.class_challenges_for_range(uuid, date, date)', '1a1277f942c9fee3b980596ce5a795e0', 'live, untouched'),
                  ('public._tv_payload(uuid, date, time)', 'c4a6ad42f787b97edf6d34e5130f275a', 'live, untouched')) x(sig, want, what);
+  insert into v192 (ok, line)
+  select md5(pg_get_viewdef('public.public_timetable'::regclass)) = '6fae4a1a0c4d6a0040875b0dc1bf955e',
+         format('public_timetable viewdef md5 %s (192 view)', md5(pg_get_viewdef('public.public_timetable'::regclass)));
 
   if exists (select 1 from v192 where not v192.ok and v192.seq <= 2) then
     insert into v192 (ok, line) values (false, 'stopped: 192 is not applied (no ends_on column or no helpers)');
@@ -250,6 +255,35 @@ begin
     values (n = 3 and not exists (select 1 from public.classes c where c.id = any (cd)
                                    and (c.ends_on is distinct from date '2026-11-30' or c.active is not false)),
             format('backfill: %s of 3 Camperdown rows: %s', n, coalesce(v, 'none')));
+    -- ------------------------------------------------ 9. public_timetable as anon
+    insert into public.units (name) values ('Zz192 C') returning id into u3;
+    insert into public.classes (unit_id, day_of_week, time, type, audience, ends_on) values (u3, wdx, '06:00', 'gi', 'Adults', T - 1) returning id into vY;
+    insert into public.classes (unit_id, day_of_week, time, type, audience, ends_on) values (u3, wdx, '07:00', 'gi', 'Adults', T) returning id into vT;
+    insert into public.classes (unit_id, day_of_week, time, type, audience, ends_on) values (u3, wdx, '08:00', 'gi', 'Adults', T + 14) returning id into vF;
+    insert into public.classes (unit_id, day_of_week, time, type, audience) values (u3, wdx, '09:00', 'gi', 'Adults') returning id into vN;
+    begin
+      execute 'set local role anon';
+      select coalesce(string_agg(case tt.class_id when vY then 'ended-yesterday' when vT then 'ends-today' when vF then 'ends-T+14'
+                                                 when vN then 'no-end' else '?' end
+                                 || '=' || coalesce(to_char(tt.ends_on - T, 'SG00'), 'null'), ', ' order by tt.start_time_raw), 'none')
+        into v from public.public_timetable tt where tt.unit_id = u3;
+      select count(*) into n from public.public_timetable tt where tt.class_id = any (cd);
+      execute 'reset role';
+    exception when others then v := 'ERR ' || sqlerrm; n := -1;
+    end;
+    insert into v192 (ok, line)
+    values (v = 'ends-today=+00, ends-T+14=+14, no-end=null' and n = 0,
+            format('public_timetable as anon (ends_on - T): %s; ended yesterday hidden; backfilled Camperdown rows shown: %s', v, n));
+    insert into v192 (ok, line)
+    select x.cols = 'unit_id uuid, unit_name text, day_of_week smallint, day_name text, start_time text, start_time_raw time without time zone, duration_minutes integer, audience text, type_code text, type_label text, class_id uuid, uniform text, level text, ends_on date',
+           'public_timetable columns: ' || x.cols
+      from (select string_agg(attname || ' ' || format_type(atttypid, atttypmod), ', ' order by attnum) as cols
+              from pg_attribute where attrelid = 'public.public_timetable'::regclass and attnum > 0 and not attisdropped) x;
+    insert into v192 (ok, line)
+    select relacl::text = '{postgres=arwdDxtm/postgres,authenticated=arwdDxtm/postgres,service_role=arwdDxtm/postgres,anon=r/postgres}',
+           'public_timetable ACL ' || relacl::text
+      from pg_class where oid = 'public.public_timetable'::regclass;
+
     insert into v192 (ok, line)
     select r.got is not distinct from r.want, format('backfilled Monday class runs on %s: %s (active stays false until the app step)', r.d, r.got)
       from (select x.d, x.want, (select public._class_runs_on(c, x.d) from public.classes c where c.id = cd[1]) as got
@@ -260,7 +294,6 @@ begin
   select count(*) filter (where ok), count(*) filter (where not ok),
          coalesce(string_agg(E'\n  ' || case when ok then 'pass  ' else 'FAIL  ' end || line, '' order by seq), '')
     into npass, nfail, out from v192;
-  out := out || E'\n  skip  public_timetable: not part of 192 (its live text is not known yet)';
   if nfail = 0 and npass > 0 then
     raise exception 'V192 PASS (% checks, rolled back):%', npass, out;
   else
