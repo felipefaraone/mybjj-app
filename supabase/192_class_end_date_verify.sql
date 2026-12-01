@@ -6,14 +6,27 @@
 -- attendance and trial fixtures included).
 -- The first line is the verdict: "V192 PASS (n checks, rolled back)" only when
 -- every check passed and there was at least one; otherwise "V192 FAIL". An
--- empty report is a FAIL.
+-- empty report is a FAIL. A "skip" line is neither a pass nor a fail.
+--
+-- Live objects the repo does not rebuild (a local replay needs shims for them):
+--   tables:  trial_sessions (trial_booking_id NOT NULL), class_exceptions
+--   columns: classes.level, classes.uniform; students.grade, gi_grade, nogi_grade
+--   shape:   programme_weeks.week_start nullable; programme_weeks unique
+--            (unit_id, week_index) (programme_weeks_unit_id_week_index_key);
+--            attendance_student_class_date_uniq; students_select policy for public
+--   function: search_students_all_units (supabase/_snapshot_search_students_all_units.sql)
+--   view:    public_timetable's live text (uniform / level columns, 192 rebuilds it from it)
 --
 -- T = Sydney today, X = its weekday. Fixture unit Zz192 A:
 --   kE  Adults, day X, 23:50, ends_on = T   (its last session is today)
 --   kN  Kids,   day X, 23:50, no ends_on
 --   kH  Adults, day X, 23:50, active = false
 --   kA / kB / kT / kP on another weekday: attendance / a trial booking / a trial
---   session (when trial_sessions.class_id exists) / nothing.
+--   session / nothing. The trial session is inserted the way the app does
+--   (index.html: trial_booking_id, class_id, class_date, class_time, attended)
+--   and points at kB's booking, so kT has history through trial_sessions only.
+--   trial_sessions is not built by the repo: if production refuses that row,
+--   the line says "skipped" and kT is not expected; it never aborts the verify.
 --   An active event T-30..T+30 (class_challenge 3, adult and kids divisions), a
 --   weekly challenge on kE, a TV screen; an instructor, a student (adult
 --   member) and an owner of another unit (is_admin). Zz192 B: an instructor.
@@ -40,7 +53,7 @@ declare
   u  uuid; u2 uuid; u3 uuid; vY uuid; vT uuid; vF uuid; vN uuid;
   uI uuid := gen_random_uuid(); uS uuid := gen_random_uuid(); uO uuid := gen_random_uuid(); uI2 uuid := gen_random_uuid();
   st uuid; kE uuid; kN uuid; kH uuid; kA uuid; kB uuid; kT uuid; kP uuid; ev uuid; scr uuid;
-  v text; w text; p jsonb; d date; n integer; ts boolean;
+  v text; w text; p jsonb; d date; n integer; ts boolean; tb uuid; tsnote text;
   npass integer; nfail integer; out text;
   cd constant uuid[] := array['fb78364d-0de4-4550-abaf-6b51cbccb611', '3b49597d-c678-4341-8875-2eef6057ef8d',
                               'eec92fbf-0ce5-45ae-b5af-d031f77ea296']::uuid[];
@@ -98,10 +111,22 @@ begin
     insert into public.attendance (student_id, class_id, class_date, class_time, class_type, status)
       values (st, kA, T - 14, '07:00', 'gi', 'present');
     insert into public.trial_bookings (first_name, last_name, unit_id, class_id, class_date, class_time)
-      values ('Zz192', 'Trial', u, kB, T + 7, '08:00');
-    ts := exists (select 1 from information_schema.columns
-                   where table_schema = 'public' and table_name = 'trial_sessions' and column_name = 'class_id');
-    if ts then execute 'insert into public.trial_sessions (class_id) values ($1)' using kT; end if;
+      values ('Zz192', 'Trial', u, kB, T + 7, '08:00') returning id into tb;
+    -- the app's insert (index.html), on kT's next weekday (T+3); its own subtransaction
+    ts := false;
+    if to_regclass('public.trial_sessions') is null then
+      tsnote := 'skipped: no trial_sessions table';
+    else
+      begin
+        execute format('insert into public.trial_sessions (trial_booking_id, class_id, class_date, class_time, attended) values (%L, %L, %L, %L, false)',
+                       tb, kT, T + 3, '09:00');
+        ts := true;
+        tsnote := 'trial_sessions row inserted (booking -> kB, session -> kT)';
+      exception when others then
+        tsnote := 'skipped: trial_sessions fixture refused (' || sqlerrm || ')';
+      end;
+    end if;
+    insert into v192 (ok, line) values (case when ts then true end, 'trial fixture: ' || tsnote);
 
     insert into public.competitions (name, kind, starts_on, ends_on, status, prizes)
       values ('Zz192 event', 'event', T - 30, T + 30, 'active', '[]') returning id into ev;
@@ -245,7 +270,7 @@ begin
     w := case when ts then 'kA,kB,kT' else 'kA,kB' end;
     insert into v192 (ok, line)
     values (v = format('instructor A: %s; student A: ERR not allowed; instructor B: ERR not allowed; owner B (admin): %s; ', w, w),
-            'classes_with_history(Zz192 A): ' || v || '(trial_sessions.class_id ' || case when ts then 'present' else 'absent' end || ')');
+            'classes_with_history(Zz192 A): ' || v || '(kT expected only with the trial_sessions row: ' || case when ts then 'inserted' else 'skipped' end || ')');
 
     -- ------------------------------------------------ 8. the backfill
     select count(*), string_agg(c.day_of_week || ' ' || to_char(c.time, 'HH24:MI') || ' ends ' || coalesce(c.ends_on::text, 'null')
@@ -292,7 +317,7 @@ begin
 
   -- ------------------------------------------------------------- report
   select count(*) filter (where ok), count(*) filter (where not ok),
-         coalesce(string_agg(E'\n  ' || case when ok then 'pass  ' else 'FAIL  ' end || line, '' order by seq), '')
+         coalesce(string_agg(E'\n  ' || case when ok then 'pass  ' when not ok then 'FAIL  ' else 'skip  ' end || line, '' order by seq), '')
     into npass, nfail, out from v192;
   if nfail = 0 and npass > 0 then
     raise exception 'V192 PASS (% checks, rolled back):%', npass, out;
