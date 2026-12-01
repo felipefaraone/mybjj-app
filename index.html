@@ -11013,18 +11013,24 @@ async function openLbShare(){
 function closeLbShare(){const m=S.lbShare;if(m&&m.url)URL.revokeObjectURL(m.url);S.lbShare=null;render();}
 // Synchronous on purpose: iOS only shares from inside the tap, so the File was
 // made when the sheet opened and nothing is awaited before navigator.share.
-function lbShareImage(){
-  const m=S.lbShare;if(!m||!m.file)return;
-  const data={files:[m.file]};
+// The one share path for app images (leaderboard, fight card, event photos):
+// Web Share with the file, else a download. url: an object URL for the file, or
+// none (one is made and dropped after the download starts).
+function _shareFileNow(file,name,url){
+  if(!file)return;
+  const data={files:[file]};
   let can=false;try{can=!!(navigator.share&&navigator.canShare&&navigator.canShare(data));}catch(_){can=false;}
-  if(!can){lbShareDownload();return;}
+  if(!can){_downloadFile(file,name,url);return;}
   navigator.share(data).catch(e=>{if(!e||e.name!=='AbortError')console.warn('[mybjj] share:',e);});
 }
-function lbShareDownload(){
-  const m=S.lbShare;if(!m||!m.url)return;
-  const a=document.createElement('a');a.href=m.url;a.download=m.name;
+function _downloadFile(file,name,url){
+  const u=url||(file?URL.createObjectURL(file):null);if(!u)return;
+  const a=document.createElement('a');a.href=u;a.download=name||(file&&file.name)||'myBJJ';
   document.body.appendChild(a);a.click();a.remove();
+  if(!url)setTimeout(()=>URL.revokeObjectURL(u),30000);
 }
+function lbShareImage(){const m=S.lbShare;if(m&&m.file)_shareFileNow(m.file,m.name,m.url);}
+function lbShareDownload(){const m=S.lbShare;if(m&&m.url)_downloadFile(m.file,m.name,m.url);}
 function rLbShareSheet(){
   const m=S.lbShare;if(!m||!S.loggedIn)return '';
   const ready=!!(m.file&&m.url);
@@ -14878,6 +14884,8 @@ function rEvents(isA){
     }
     // No accent on the hero: hierarchy is the blue eyebrow, the bigger title and
     // being first. A 4px bar carried no information the card did not already say.
+    // Events lot 1 (b1): a cover sits full width on top; no cover = as before.
+    if(e.coverPath)return '<div class="card" style="margin-bottom:12px;padding:0;overflow:hidden">'+_evCoverTop(e)+'<div style="padding:14px 16px">'+head+descHtml+part+'</div></div>';
     return '<div class="card" style="margin-bottom:12px;padding:14px 16px">'+head+descHtml+part+'</div>';
   };
 
@@ -14914,6 +14922,7 @@ function rEvents(isA){
           +'<span style="font-size:13px;color:var(--text2)">'+(d?_evLongDate(e._dateIso):(e.date||''))+_evLinkHtml(e.link)+'</span>'
         +'</div>'
         +(e.desc?'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-top:6px">'+escHtml(e.desc)+'</div>':'')
+        +_evGalleryHtml(e,isA)
         +'<div style="display:flex;align-items:center;gap:8px;margin-top:12px">'
           +shareBtnHtml('event.stopPropagation();shareEvent(\''+e.id+'\')')+editBtn
         +'</div>'
@@ -15180,7 +15189,12 @@ function rCdPage(){
       foot='<div class="cpg-foot"><button class="bblue cd-send" onclick="openCdSend()"'+(S.cdBusy?' disabled':'')+'>Send '+n.drafts+(n.drafts===1?' fight':' fights')+'</button></div>';
     }
   }
-  return '<div class="cov cov-page cov-cd"><div class="csheet"><div class="cpg-head"><div class="cpg-title">'+title+'</div>'+x+'</div>'
+  // Events lot 1: share the card (a1), on the Fight card tab (both columns show
+  // from 900px). Hidden with zero confirmed fights.
+  const _cdN=b?_cdCounts(b):null;
+  const _cdWide=!!(window.matchMedia&&window.matchMedia('(min-width:900px)').matches);
+  const shareBtn=(_cdN&&_cdN.confirmed>0&&(cd.tab==='card'||_cdWide))?_cardShareBtn(cd.ev):'';
+  return '<div class="cov cov-page cov-cd"><div class="csheet"><div class="cpg-head"><div class="cpg-title">'+title+'</div>'+_cpgHeadBtns(shareBtn,x)+'</div>'
     +'<div class="cpg-body">'+body+'</div>'+foot+'</div></div>';
 }
 
@@ -16142,7 +16156,9 @@ function rCdmCardPage(){
         +sec('Adults',rest.filter(f=>f.prog!=='kids'))+sec('Kids',rest.filter(f=>f.prog==='kids'));
     }
   }
-  return '<div class="cov cov-page"><div class="csheet"><div class="cpg-head"><div class="cpg-title">Challenge Day · Fight card</div>'+x+'</div>'
+  // Events lot 1: share the card (a1). Hidden with zero confirmed fights.
+  const shareBtn=(d&&(d.card||[]).length)?_cardShareBtn(pg.ev):'';
+  return '<div class="cov cov-page"><div class="csheet"><div class="cpg-head"><div class="cpg-title">Challenge Day · Fight card</div>'+_cpgHeadBtns(shareBtn,x)+'</div>'
     +'<div class="cpg-body">'+body+'</div></div></div>';
 }
 // Which side of a card row is mine: the person whose live fight it is; the other
@@ -16208,6 +16224,542 @@ function _cdmOpenFromNotif(){
 // in pattern as rStuAttList; lives in the rSub() registry. The
 // segmented toggle lets the viewer switch between Competing and
 // Supporting without going back to the event card.
+// ══ Events lot 1 — share the fight card (mocks a1, a2, i1, i2) ═════════════════
+// One function for the member fight card page (2C) and the staff Matchmaking page
+// (2B): openCardShare(eventDbId). Its data is challenge_fight_card (191:657; fields
+// fight_id, bout_order, start_time, billing, prog, a_/b_ name, gym, belt, degree)
+// and the event row (EVENTS: title, _dateIso, unitDbIds, pullsCloseOn). It never
+// draws a photo and never reads a weight. Rendering reuses the leaderboard image's
+// palette and helpers (_LB_SHARE_PAL, _lbShareSpaced, _lbShareRR, _lbShareFit,
+// _lbShareSvgImg); sharing is the leaderboard's path (_shareFileNow).
+const _CARD_SHARE_ICON='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
+function _cardShareBtn(evDbId){
+  return '<button class="cpg-x" style="color:var(--blue)" data-ev="'+escAttr(evDbId)+'" onclick="openCardShare(this.dataset.ev)" aria-label="Share the fight card">'+_CARD_SHARE_ICON+'</button>';
+}
+// The page head's right side: [share] [x]
+function _cpgHeadBtns(share,x){return share?'<div style="display:flex;gap:8px;align-items:center">'+share+x+'</div>':x;}
+function _cardShareData(evDbId,rows){
+  const e=_cdEvent(evDbId);
+  if(!e||!rows||!rows.length)return null;
+  const today=dk(TODAY),pc=e.pullsCloseOn||null;
+  const open=!!pc&&today<=pc;
+  const hostU=UNITS.find(u=>u&&u._dbId===(e.unitDbIds||[])[0]);
+  const host=(hostU&&hostU.name)||'';
+  const times=rows.map(f=>f.start_time?String(f.start_time).slice(0,5):'').filter(Boolean).sort();
+  const belt=(b,p)=>b?beltDef(b,p==='kids'?'kids':'adult').label:'';
+  const sub=(g,b,p)=>[g||'',belt(b,p)].filter(Boolean).join(' · ').toUpperCase();
+  const main=rows.find(f=>f.billing==='main')||null;
+  const rest=rows.filter(f=>f!==main);
+  const row=f=>({time:f.start_time?String(f.start_time).slice(0,5):'',co:f.billing==='co_main',
+    a:{name:String(f.a_name||''),sub:sub(f.a_gym,f.a_belt,f.prog)},b:{name:String(f.b_name||''),sub:sub(f.b_gym,f.b_belt,f.prog)}});
+  return {
+    brand:('MYBJJ'+(host?' · '+host:'')).toUpperCase(),
+    date:(e._dateIso?_dowDM(e._dateIso):'').toUpperCase(),
+    eyebrow:(pc&&!open)?'FINAL CARD':'FIGHT CARD',
+    title:String(e.title||'Challenge Day').toUpperCase(),
+    place:[host,e._dateIso?_evLongDate(e._dateIso):'',times.length?'first fight '+times[0]:''].filter(Boolean).join(' · '),
+    amber:open?('CARD CAN CHANGE UNTIL '+_dowDM(pc)).toUpperCase():'',
+    main:main?{time:main.start_time?String(main.start_time).slice(0,5):'',
+      a:{name:String(main.a_name||'').toUpperCase(),gym:String(main.a_gym||'').toUpperCase(),belt:main.a_belt?beltSVG(main.a_belt,Number(main.a_degree)||0,main.prog,150):null},
+      b:{name:String(main.b_name||'').toUpperCase(),gym:String(main.b_gym||'').toUpperCase(),belt:main.b_belt?beltSVG(main.b_belt,Number(main.b_degree)||0,main.prog,150):null}}:null,
+    adults:rest.filter(f=>f.prog!=='kids').map(row),
+    kids:rest.filter(f=>f.prog==='kids').map(row),
+    total:rows.length,
+    file:'myBJJ-fight-card-'+(e._dateIso||today)+'.png'
+  };
+}
+// belts: [aImg, bImg] for the main event (or nulls).
+function _cardShareDraw(ctx,d,logo,belts){
+  const P=_LB_SHARE_PAL,W=1080,H=1350,X=80,R=W-80,CW=R-X;
+  const BC='"Barlow Condensed",sans-serif',BR='Barlow,sans-serif',BN='"Bebas Neue",sans-serif';
+  ctx.textBaseline='alphabetic';
+  ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=P.blue;ctx.fillRect(0,0,W,12);
+  // top row: logo + MYBJJ · GYM, the date on the right
+  const LG=78,ly=56;
+  ctx.save();ctx.shadowColor=P.shadow;ctx.shadowBlur=18;ctx.shadowOffsetY=4;
+  ctx.beginPath();ctx.arc(X+LG/2,ly+LG/2,LG/2,0,Math.PI*2);ctx.fillStyle=P.card;ctx.fill();ctx.restore();
+  ctx.save();ctx.beginPath();ctx.arc(X+LG/2,ly+LG/2,LG/2,0,Math.PI*2);ctx.clip();if(logo)ctx.drawImage(logo,X,ly,LG,LG);ctx.restore();
+  const hy=ly+LG/2+10;
+  ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;
+  const dw=d.date?_lbShareSpaced(ctx,d.date,R,hy,3,'right'):0;
+  let us=28;ctx.font='700 '+us+'px '+BC;
+  while(us>18&&[...d.brand].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0)>CW-LG-20-dw-24){us-=1;ctx.font='700 '+us+'px '+BC;}
+  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,d.brand,X+LG+20,hy,5,'left');
+  // FIGHT CARD / FINAL CARD, the title (last word blue), the place line
+  ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;_lbShareSpaced(ctx,d.eyebrow,X,196,8,'left');
+  const words=d.title.split(/\s+/).filter(Boolean);
+  let ts=104;ctx.font=ts+'px '+BN;
+  while(ctx.measureText(d.title).width>CW&&ts>48){ts-=2;ctx.font=ts+'px '+BN;}
+  const head=words.slice(0,-1).join(' '),last=words[words.length-1]||'';
+  ctx.textAlign='left';ctx.fillStyle=P.text;
+  if(head)ctx.fillText(head+' ',X,288);
+  ctx.fillStyle=P.blue;ctx.fillText(last,X+(head?ctx.measureText(head+' ').width:0),288);
+  ctx.fillStyle=P.text2;ctx.fillText(_lbShareFit(ctx,d.place,'400',30,20,BR,CW),X,338);
+  let top=370;
+  // amber pill while pull outs are open
+  if(d.amber){
+    ctx.font='700 26px '+BC;
+    const tw=[...d.amber].reduce((a,ch)=>a+ctx.measureText(ch).width,0)+2*(d.amber.length-1);
+    const pw=tw+40,ph=54,py=362;
+    _lbShareRR(ctx,X,py,pw,ph,10);ctx.fillStyle=P.amberBg;ctx.fill();
+    _lbShareRR(ctx,X+1,py+1,pw-2,ph-2,9);ctx.strokeStyle='#fde68a';ctx.lineWidth=2;ctx.stroke();   // mock i1: --amber-border / --amber-text (light)
+    ctx.fillStyle='#92400e';_lbShareSpaced(ctx,d.amber,X+20,py+37,2,'left');
+    top=py+ph+28;
+  }
+  const card=(y,h)=>{
+    ctx.save();ctx.shadowColor=P.shadow;ctx.shadowBlur=24;ctx.shadowOffsetY=6;
+    _lbShareRR(ctx,X,y,CW,h,28);ctx.fillStyle=P.card;ctx.fill();ctx.restore();
+  };
+  // main event
+  if(d.main){
+    const m=d.main,h=246,PX=36,half=(CW-2*PX-72-40)/2;
+    card(top,h);
+    ctx.font='700 26px '+BC;ctx.fillStyle=P.blue;
+    _lbShareSpaced(ctx,'MAIN EVENT'+(m.time?' · '+m.time:''),X+PX,top+48,5,'left');
+    const nb=top+116;
+    ctx.textAlign='left';ctx.fillStyle=P.text;
+    let t=_lbShareFit(ctx,m.a.name,'800',46,28,BC,half);ctx.fillText(t,X+PX,nb);
+    t=_lbShareFit(ctx,m.b.name,'800',46,28,BC,half);ctx.textAlign='right';ctx.fillText(t,R-PX,nb);
+    ctx.font='72px '+BN;ctx.fillStyle=P.text3;ctx.textAlign='center';ctx.fillText('VS',W/2,nb+12);
+    ctx.fillStyle=P.text2;ctx.textAlign='left';
+    t=_lbShareFit(ctx,m.a.gym,'600',28,20,BC,half);ctx.fillText(t,X+PX,nb+44);
+    t=_lbShareFit(ctx,m.b.gym,'600',28,20,BC,half);ctx.textAlign='right';ctx.fillText(t,R-PX,nb+44);
+    const BW=150;
+    [[belts&&belts[0],X+PX],[belts&&belts[1],R-PX-BW]].forEach(([img,bx])=>{
+      if(!img)return;const bh=img.height*BW/img.width||28;
+      ctx.save();_lbShareRR(ctx,bx,nb+66,BW,bh,4);ctx.clip();ctx.drawImage(img,bx,nb+66,BW,bh);ctx.restore();
+    });
+    top+=h+24;
+  }
+  // rows, in bout order, Adults then Kids. Never cut a row: as many as fit.
+  const LBL=48,ROW=93,PAD=10,LIMIT=H-104;
+  const secs=[['ADULTS',d.adults],['KIDS',d.kids]].filter(s=>s[1].length);
+  const plan=[];let h=0,shown=0,stop=false;
+  secs.forEach(([lbl,list])=>{
+    if(stop)return;
+    if(top+h+LBL+ROW+PAD>LIMIT){stop=true;return;}
+    plan.push({lbl});h+=LBL;
+    for(const r of list){
+      if(top+h+ROW+PAD>LIMIT){stop=true;break;}
+      plan.push({r});h+=ROW;shown++;
+    }
+  });
+  const all=d.adults.length+d.kids.length,more=all-shown;
+  if(plan.length){
+    const ch=h+PAD;
+    card(top,ch);
+    ctx.save();_lbShareRR(ctx,X,top,CW,ch,28);ctx.clip();
+    const IX=X+32,IR=R-32,TW=96,G=22,VS=52;
+    const half=(IR-(IX+TW+G)-VS-2*G)/2;
+    const aR=IX+TW+G+half,vsC=aR+G+VS/2,bL=vsC+VS/2+G;
+    let y=top,first=true;
+    plan.forEach(p=>{
+      if(p.lbl){ctx.font='700 24px '+BC;ctx.fillStyle=P.text3;_lbShareSpaced(ctx,p.lbl,IX,y+38,5,'left');y+=LBL;first=true;return;}
+      const r=p.r,mid=y+ROW/2;
+      if(!first){ctx.fillStyle=P.border;ctx.fillRect(IX-32+0,y,CW,2);}
+      first=false;
+      ctx.font='700 30px '+BC;ctx.fillStyle=P.text3;ctx.textAlign='left';
+      ctx.fillText(r.time,IX,r.co?mid-2:mid+10);
+      if(r.co){ctx.font='700 18px '+BC;ctx.fillStyle=P.blue;_lbShareSpaced(ctx,'CO-MAIN',IX,mid+24,2,'left');}
+      ctx.fillStyle=P.text;ctx.textAlign='right';
+      ctx.fillText(_lbShareFit(ctx,r.a.name,'700',34,24,BC,half),aR,y+45);
+      ctx.textAlign='left';ctx.fillText(_lbShareFit(ctx,r.b.name,'700',34,24,BC,half),bL,y+45);
+      ctx.fillStyle=P.text2;
+      const sa=_lbShareFit(ctx,r.a.sub,'400',22,16,BC,half);ctx.textAlign='right';ctx.fillText(sa,aR,y+74);
+      const sb=_lbShareFit(ctx,r.b.sub,'400',22,16,BC,half);ctx.textAlign='left';ctx.fillText(sb,bL,y+74);
+      ctx.font='34px '+BN;ctx.fillStyle=P.text3;ctx.textAlign='center';ctx.fillText('VS',vsC,mid+12);
+      y+=ROW;
+    });
+    ctx.restore();
+    _lbShareRR(ctx,X+1,top+1,CW-2,ch-2,27);ctx.strokeStyle=P.border;ctx.lineWidth=2;ctx.stroke();
+  }
+  // footer
+  const foot=(more>0?'+'+more+' MORE FIGHT'+(more===1?'':'S')+' · ':'')+d.total+' FIGHT'+(d.total===1?'':'S')+' · FULL CARD IN THE MYBJJ APP';
+  let fs=24;ctx.font='700 '+fs+'px '+BC;
+  while([...foot].reduce((a,ch)=>a+ctx.measureText(ch).width+4,0)>CW&&fs>16){fs-=1;ctx.font='700 '+fs+'px '+BC;}
+  ctx.fillStyle=P.text3;_lbShareSpaced(ctx,foot,W/2,H-50,4,'center');
+}
+async function _cardShareRender(d){
+  await Promise.all(['400 30px Barlow','600 28px "Barlow Condensed"','700 34px "Barlow Condensed"','800 46px "Barlow Condensed"','104px "Bebas Neue"']
+    .map(f=>document.fonts.load(f).catch(()=>null)));
+  const [logo,a,b]=await Promise.all([
+    new Promise(res=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>res(null);i.src='/logo.png';}),
+    d.main&&d.main.a.belt?_lbShareSvgImg(d.main.a.belt):null,
+    d.main&&d.main.b.belt?_lbShareSvgImg(d.main.b.belt):null]);
+  const cv=document.createElement('canvas');cv.width=1080;cv.height=1350;
+  _cardShareDraw(cv.getContext('2d'),d,logo,[a,b]);
+  return await new Promise((res,rej)=>cv.toBlob(x=>x?res(x):rej(new Error('toBlob failed')),'image/png'));
+}
+async function openCardShare(evDbId){
+  if(!evDbId||!S.loggedIn)return;
+  const tok={};
+  S.cardShare={tok,ev:evDbId,name:'',file:null,url:null,err:''};render();
+  try{
+    const cli=initSupabase();if(!cli)throw new Error('offline');
+    const r=await cli.rpc('challenge_fight_card',{p_event:evDbId});
+    if(!r||r.error)throw (r&&r.error)||new Error('challenge_fight_card');
+    const d=_cardShareData(evDbId,Array.isArray(r.data)?r.data:[]);
+    if(!d){if(S.cardShare&&S.cardShare.tok===tok)S.cardShare.err='No confirmed fights yet.';render();return;}
+    const blob=await _cardShareRender(d);
+    if(!S.cardShare||S.cardShare.tok!==tok)return;
+    S.cardShare.name=d.file;
+    S.cardShare.file=new File([blob],d.file,{type:'image/png'});
+    S.cardShare.url=URL.createObjectURL(blob);
+  }catch(e){
+    console.warn('[mybjj] fight card image:',e);
+    if(S.cardShare&&S.cardShare.tok===tok)S.cardShare.err='Couldn\'t make the image.';
+  }
+  render();
+}
+function closeCardShare(){const m=S.cardShare;if(m&&m.url)URL.revokeObjectURL(m.url);S.cardShare=null;render();}
+function cardShareImage(){const m=S.cardShare;if(m&&m.file)_shareFileNow(m.file,m.name,m.url);}
+function rCardShareSheet(){
+  const m=S.cardShare;if(!m)return '';
+  const ready=!!(m.file&&m.url);
+  return '<div class="cov cov-center cov-w380" onclick="closeCardShare()" style="align-items:center;z-index:320"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">Share the fight card</div>'
+    +(ready?'<img class="lbsh-prev" src="'+escAttr(m.url)+'" alt="Fight card image">':'<div class="lbsh-wait">'+escHtml(m.err||'Making the image…')+'</div>')
+    +'<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeCardShare()">Close</button>'
+    +'<button class="bblue" style="flex:1" onclick="cardShareImage()"'+(ready?'':' disabled')+'>Share image</button></div>'
+  +'</div></div>';
+}
+
+// ══ Events lot 1 — covers, gallery, viewer (mocks b1–b5, d1) ════════════════════
+// Storage: the PRIVATE bucket event-photos (198). Paths: <event>/<uuid>.<ext>,
+// <event>/thumb/<uuid>.<ext>, <event>/cover/<uuid>.<ext>. Writes (upload, delete,
+// event_photos insert/delete, cover_path) are staff only in the database (198) and
+// in the UI (isStaffOrOwner()). Signed URLs: EVSIGNED, one batch call per need.
+const EV_BUCKET='event-photos';
+const EVSIGNED={};                 // path -> {url, exp}
+const EV_SIGNED_TTL=21600;         // 6 h; refreshed 5 min before expiry
+function _evSigned(p){const s=p&&EVSIGNED[p];return (s&&s.exp>Date.now()+300000)?s.url:null;}
+async function _evSignNow(paths){
+  const cli=initSupabase();if(!cli)return;
+  const need=(paths||[]).filter(Boolean).filter(p=>!_evSigned(p)).filter((p,i,a)=>a.indexOf(p)===i);
+  if(!need.length)return;
+  const now=Date.now();
+  try{
+    const r=await cli.storage.from(EV_BUCKET).createSignedUrls(need,EV_SIGNED_TTL);
+    (r&&r.data||[]).forEach(row=>{if(row&&row.path&&row.signedUrl)EVSIGNED[row.path]={url:row.signedUrl,exp:now+EV_SIGNED_TTL*1000};});
+    if(r&&r.error)console.warn('[mybjj] event photo urls:',r.error);
+  }catch(e){console.warn('[mybjj] event photo urls:',e);}
+}
+// Cards ask during render; one call for everything asked in the same tick.
+let _evSignQ=[],_evSignT=null;
+function _evSignLater(paths){
+  (paths||[]).forEach(p=>{if(p&&!_evSigned(p)&&_evSignQ.indexOf(p)<0)_evSignQ.push(p);});
+  if(_evSignT||!_evSignQ.length)return;
+  _evSignT=setTimeout(async()=>{const q=_evSignQ;_evSignQ=[];await _evSignNow(q);_evSignT=null;render();},0);
+}
+
+// ── resize on the device: long side <= max, WebP (JPEG where the browser cannot
+// encode WebP), under maxBytes ──────────────────────────────────────────────────
+async function _imgSource(file){
+  if(window.createImageBitmap){
+    try{const b=await createImageBitmap(file,{imageOrientation:'from-image'});return {src:b,w:b.width,h:b.height,done:()=>{try{b.close();}catch(_){}}};}catch(_){}
+  }
+  const url=URL.createObjectURL(file);
+  const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('not an image'));i.src=url;});
+  try{if(img.decode)await img.decode();}catch(_){}
+  return {src:img,w:img.naturalWidth,h:img.naturalHeight,done:()=>URL.revokeObjectURL(url)};
+}
+async function _imgEncode(s,maxSide,maxBytes){
+  let k=Math.min(1,maxSide/Math.max(s.w,s.h));
+  for(let pass=0;pass<4;pass++){
+    const w=Math.max(1,Math.round(s.w*k)),h=Math.max(1,Math.round(s.h*k));
+    const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+    cv.getContext('2d').drawImage(s.src,0,0,w,h);
+    for(const q of [0.85,0.75,0.65,0.55]){
+      let b=await new Promise(res=>cv.toBlob(res,'image/webp',q));
+      if(!b||b.type!=='image/webp')b=await new Promise(res=>cv.toBlob(res,'image/jpeg',q));
+      if(b&&b.size<=maxBytes)return {blob:b,type:b.type,ext:b.type==='image/webp'?'webp':'jpg',w,h};
+    }
+    k*=0.8;
+  }
+  throw new Error('Image too large');
+}
+const EV_MAX_BYTES=1000000;   // the bucket refuses over 1 MB (198)
+
+// ── cover on the card (b1, d1) ──────────────────────────────────────────────
+// No cover: the card exactly as before. With one: the image full width on top,
+// 16:9, object-fit cover; the rest of the card in its usual padding.
+function _evCoverTop(e){
+  if(!e||!e.coverPath)return '';
+  const url=_evSigned(e.coverPath);
+  if(!url)_evSignLater([e.coverPath]);
+  return '<div style="aspect-ratio:16/9;background:var(--input-bg)">'+(url?'<img src="'+escAttr(url)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block">':'')+'</div>';
+}
+
+// ── cover row in Add / Edit event (b2), staff only ──────────────────────────
+// S.evCover = {pending:{blob,type,ext,w,h,url}|null, remove:boolean, busy}
+function _evCoverReset(){const c=S.evCover;if(c&&c.pending&&c.pending.url)URL.revokeObjectURL(c.pending.url);S.evCover={pending:null,remove:false,busy:false};}
+function _evCoverRowHtml(cur){
+  if(!isStaffOrOwner())return '';
+  const c=S.evCover||{};
+  const url=c.pending?c.pending.url:((cur&&!c.remove)?_evSigned(cur):null);
+  if(cur&&!c.remove&&!c.pending&&!url)_evSignLater([cur]);
+  const has=!!(c.pending||(cur&&!c.remove));
+  const thumb=has?'<div style="width:96px;height:54px;border-radius:8px;overflow:hidden;background:var(--input-bg);flex-shrink:0">'+(url?'<img src="'+escAttr(url)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block">':'')+'</div>':'';
+  const btns=c.busy?'<span style="font-size:13px;color:var(--text3)">Preparing…</span>'
+    :('<button type="button" class="ev-more" style="font-size:13px" onclick="_evCoverPick()">'+(has?'Change':'Add cover')+'</button>'
+      +(has?'<button type="button" class="ev-more" style="font-size:13px;color:var(--red-text)" onclick="_evCoverRemove()">Remove</button>':''));
+  return '<div class="erow" style="align-items:center"><div class="elbl">Cover</div><div style="flex:1;display:flex;justify-content:flex-end;align-items:center;gap:10px">'
+    +thumb+btns+'<input type="file" id="ev-cover-file" accept="image/*" style="display:none" onchange="_evCoverPicked(this)"/></div></div>';
+}
+function _evCoverNote(){return isStaffOrOwner()?'<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px">Any event can have a cover. Wide images work best. No photos of kids.</div>':'';}
+function _evCoverPick(){const el=document.getElementById('ev-cover-file');if(el)el.click();}
+function _evCoverRemove(){if(!S.evCover)_evCoverReset();const c=S.evCover;if(c.pending&&c.pending.url)URL.revokeObjectURL(c.pending.url);c.pending=null;c.remove=true;render();}
+async function _evCoverPicked(input){
+  const f=input&&input.files&&input.files[0];if(input)input.value='';
+  if(!f||!isStaffOrOwner())return;
+  if(!/^image\//.test(f.type||'')){showSaveToast2('Pick an image.','error');return;}
+  if(!S.evCover)_evCoverReset();
+  const c=S.evCover;c.busy=true;render();
+  let s=null;
+  try{
+    s=await _imgSource(f);
+    const out=await _imgEncode(s,1600,EV_MAX_BYTES);
+    if(S.evCover!==c)return;   // the form closed meanwhile
+    if(c.pending&&c.pending.url)URL.revokeObjectURL(c.pending.url);
+    c.pending={...out,url:URL.createObjectURL(out.blob)};c.remove=false;
+  }catch(e){console.warn('[mybjj] cover:',e);showSaveToast2('Couldn\'t read that image.','error');}
+  finally{if(s)s.done();c.busy=false;}
+  render();
+}
+function _evSetCoverLocal(dbId,path){const e=EVENTS.find(x=>x&&x._dbId===dbId);if(e)e.coverPath=path||null;}
+// After the event row saved: upload the new cover, point cover_path at it, then
+// remove the old file. A failure here never undoes the event save.
+async function _evApplyCover(dbId,oldPath,c){
+  if(!c||(!c.pending&&!c.remove))return true;   // nothing asked
+  if(!isStaffOrOwner())return false;
+  const cli=initSupabase();if(!cli||!dbId)return false;
+  if(c.pending){
+    const path=dbId+'/cover/'+newId()+'.'+c.pending.ext;
+    const up=await cli.storage.from(EV_BUCKET).upload(path,c.pending.blob,{contentType:c.pending.type,upsert:false});
+    if(up&&up.error){console.warn('[mybjj] cover upload:',up.error);return false;}
+    const r=await cli.from('events').update({cover_path:path}).eq('id',dbId).select('id');
+    if(r.error||!r.data||!r.data.length){
+      console.warn('[mybjj] cover save:',r.error);
+      try{await cli.storage.from(EV_BUCKET).remove([path]);}catch(_){}
+      return false;
+    }
+    _evSetCoverLocal(dbId,path);
+    if(oldPath&&oldPath!==path){try{await cli.storage.from(EV_BUCKET).remove([oldPath]);}catch(_){}}
+    return true;
+  }
+  if(c.remove&&oldPath){
+    const r=await cli.from('events').update({cover_path:null}).eq('id',dbId).select('id');
+    if(r.error||!r.data||!r.data.length){console.warn('[mybjj] cover remove:',r.error);return false;}
+    _evSetCoverLocal(dbId,null);
+    try{await cli.storage.from(EV_BUCKET).remove([oldPath]);}catch(_){}
+    return true;
+  }
+  return true;
+}
+
+// ── gallery inside the open past event (b3 staff, b3m member) ───────────────
+// S.evPh[eventDbId] = {rows, loading, err}. Loaded when the row opens.
+function _evPhotos(id){const c=S.evPh&&S.evPh[id];return (c&&c.rows)||null;}
+function _evPhotosLoad(id,force){
+  if(!id)return;
+  S.evPh=S.evPh||{};
+  const c=S.evPh[id]||(S.evPh[id]={rows:null,loading:false,err:false});
+  if(c.loading||(!force&&(c.rows||c.err)))return;
+  const cli=initSupabase();if(!cli){c.err=true;return;}
+  c.loading=true;c.err=false;
+  (async()=>{
+    try{
+      const r=await cli.from('event_photos').select('id,event_id,path,thumb_path,width,height,created_at')
+        .eq('event_id',id).order('created_at',{ascending:true}).order('id',{ascending:true});
+      if(r.error)throw r.error;
+      const rows=r.data||[];
+      await _evSignNow(rows.flatMap(x=>[x.thumb_path,x.path]));   // one batch call
+      c.rows=rows;
+    }catch(e){console.warn('[mybjj] event_photos:',e);if(!c.rows)c.err=true;}
+    c.loading=false;render();
+  })();
+}
+function _evPhRetry(id){if(S.evPh&&S.evPh[id])S.evPh[id].err=false;_evPhotosLoad(id,true);render();}
+const _EV_PH_ICON='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+function _evTile(url,extra){
+  return '<div style="aspect-ratio:1;border-radius:8px;background:var(--border);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--text3)">'
+    +(url?'<img src="'+escAttr(url)+'" alt="" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">':_EV_PH_ICON)+(extra||'')+'</div>';
+}
+function _evGalleryHtml(e,isA){
+  const id=e&&e._dbId;if(!id)return '';
+  _evPhotosLoad(id,false);
+  const c=S.evPh&&S.evPh[id];
+  const wrap=inner=>'<div onclick="event.stopPropagation()" onkeydown="event.stopPropagation()" style="margin-top:12px;cursor:default">'+inner+'</div>';
+  if(c&&c.err&&!c.rows)return wrap('<div style="font-size:13px;color:var(--text2)">Couldn\'t load the photos. <button class="ev-more" data-ev="'+escAttr(id)+'" onclick="_evPhRetry(this.dataset.ev)">Try again</button></div>');
+  if(!c||!c.rows){
+    return isA?wrap('<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">'+[0,1,2,3].map(()=>'<span class="skel" style="display:block;aspect-ratio:1;border-radius:8px"></span>').join('')+'</div>'):'';
+  }
+  const rows=c.rows,n=rows.length;
+  if(!n&&!isA)return '';
+  const add=isA?'<button class="bsm" data-ev="'+escAttr(id)+'" onclick="_evAddPick(this.dataset.ev)"'+(n>=60?' disabled':'')+'>Add photos</button>'
+    +'<input type="file" id="ev-ph-file-'+escAttr(id)+'" accept="image/*" multiple style="display:none" data-ev="'+escAttr(id)+'" onchange="_evAddPicked(this)"/>':'';
+  const tiles=rows.slice(0,8).map((r,i)=>{
+    const plus=(i===7&&n>8)?'<div style="position:absolute;inset:0;background:rgba(0,0,0,.45);color:#fff;display:flex;align-items:center;justify-content:center;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:18px">+'+(n-7)+'</div>':'';
+    return '<button type="button" data-ev="'+escAttr(id)+'" data-i="'+i+'" onclick="_evViewOpen(this.dataset.ev,+this.dataset.i)" aria-label="Photo '+(i+1)+' of '+n+'" style="display:block;padding:0;border:none;background:none;cursor:pointer;text-align:left">'+_evTile(_evSigned(r.thumb_path),plus)+'</button>';
+  }).join('');
+  return wrap('<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><div class="ev-stat-k" style="margin:0">Photos · '+n+'</div>'+add+'</div>'
+    +(n?'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">'+tiles+'</div>':''));
+}
+
+// ── Add photos (b4), staff only ─────────────────────────────────────────────
+// S.evAdd = {ev, items:[{file,url,state:''|'up'|'ok'|'fail'}], busy, done}
+function _evAddPick(id){if(!isStaffOrOwner())return;const el=document.getElementById('ev-ph-file-'+id);if(el)el.click();}
+function _evAddPicked(input){
+  const id=input&&input.dataset&&input.dataset.ev;
+  const files=[...((input&&input.files)||[])].filter(f=>/^image\//.test(f.type||''));
+  if(input)input.value='';
+  if(!id||!files.length||!isStaffOrOwner())return;
+  const used=(_evPhotos(id)||[]).length,room=Math.max(0,60-used);
+  if(!room){showSaveToast2('This event already has 60 photos.','error');return;}
+  const take=files.slice(0,room);
+  if(files.length>room)showSaveToast2('Only '+room+' more fit. An event has up to 60 photos.','error',5000);
+  S.evAdd={ev:id,items:take.map(f=>({file:f,url:URL.createObjectURL(f),state:''})),busy:false,done:0};
+  render();
+}
+function closeEvAdd(){const a=S.evAdd;if(!a||a.busy)return;a.items.forEach(x=>{try{URL.revokeObjectURL(x.url);}catch(_){}});S.evAdd=null;render();}
+function rEvAddSheet(){
+  const a=S.evAdd;if(!a)return '';
+  const n=a.items.length,used=(_evPhotos(a.ev)||[]).length;
+  const lbl=n===1?'Add 1 photo':'Add '+n+' photos';
+  const tiles=a.items.map(x=>{
+    const ov=x.state==='up'?'<div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div>'
+      :x.state==='fail'?'<div style="position:absolute;inset:0;box-shadow:inset 0 0 0 3px var(--red);border-radius:8px"></div>'
+      :x.state==='ok'?'<div style="position:absolute;inset:0;background:rgba(255,255,255,.35)"></div>':'';
+    return _evTile(x.url,ov);
+  }).join('');
+  const btn=a.busy?('Adding '+Math.min(n,a.done+1)+' of '+n+'…'):lbl;
+  return '<div class="cov cov-center cov-w380" onclick="closeEvAdd()" style="align-items:center;z-index:320"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">'+escHtml(lbl)+'</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px">'+tiles+'</div>'
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5">No photos of kids. Photos are resized before upload. '+used+' of 60 used.</div>'
+    +'<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeEvAdd()"'+(a.busy?' disabled':'')+'>Cancel</button>'
+    +'<button class="bblue" style="flex:1" onclick="evAddRun()"'+(a.busy?' disabled':'')+'>'+escHtml(btn)+'</button></div>'
+  +'</div></div>';
+}
+// One photo: full (1600) and thumbnail (400), both uploaded, then the row. A failure
+// removes what it uploaded and never stops the next photo.
+async function _evAddOne(cli,ev,file){
+  let s=null;const up=[];
+  try{
+    s=await _imgSource(file);
+    const big=await _imgEncode(s,1600,EV_MAX_BYTES);
+    const th=await _imgEncode(s,400,EV_MAX_BYTES);
+    const id=newId();
+    const path=ev+'/'+id+'.'+big.ext,thumb=ev+'/thumb/'+id+'.'+th.ext;
+    let r=await cli.storage.from(EV_BUCKET).upload(path,big.blob,{contentType:big.type,upsert:false});
+    if(r&&r.error)throw r.error;up.push(path);
+    r=await cli.storage.from(EV_BUCKET).upload(thumb,th.blob,{contentType:th.type,upsert:false});
+    if(r&&r.error)throw r.error;up.push(thumb);
+    const ins=await cli.from('event_photos').insert({event_id:ev,path,thumb_path:thumb,width:big.w,height:big.h}).select('id');
+    if(ins.error||!ins.data||!ins.data.length)throw ins.error||new Error('insert');
+    return true;
+  }catch(e){
+    console.warn('[mybjj] add photo:',e);
+    if(up.length){try{await cli.storage.from(EV_BUCKET).remove(up);}catch(_){}}
+    return false;
+  }finally{if(s)s.done();}
+}
+async function evAddRun(){
+  const a=S.evAdd;if(!a||a.busy||!isStaffOrOwner())return;
+  const cli=initSupabase();if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  a.busy=true;a.done=0;render();
+  let ok=0,fail=0;
+  for(const x of a.items){
+    if(x.state==='ok')continue;
+    x.state='up';render();
+    const good=await _evAddOne(cli,a.ev,x.file);
+    x.state=good?'ok':'fail';good?ok++:fail++;
+    a.done++;render();
+  }
+  a.busy=false;
+  _evPhotosLoad(a.ev,true);
+  if(!fail){closeEvAdd();showSaveToast2(ok===1?'Added 1 photo.':'Added '+ok+' photos.');}
+  else{render();showSaveToast2((ok?'Added '+ok+'. ':'')+fail+(fail===1?' photo':' photos')+' didn\'t upload. Tap Add to try again.','error',6000);}
+}
+
+// ── full screen viewer (b5) ─────────────────────────────────────────────────
+// S.evView = {ev, i, file, fileFor}. Share for everyone (the photo as a file,
+// prepared when it shows, so the tap can share at once), Delete for staff.
+let _evViewKeys=false,_evViewX=null;
+function _evViewOpen(ev,i){
+  const rows=_evPhotos(ev);if(!rows||!rows.length)return;
+  S.evView={ev,i:Math.max(0,Math.min(rows.length-1,i|0)),file:null,fileFor:null};
+  if(!_evViewKeys){
+    _evViewKeys=true;
+    document.addEventListener('keydown',ke=>{
+      if(!S.evView||S.confirm)return;
+      if(ke.key==='ArrowLeft'){ke.preventDefault();evViewGo(-1);}
+      else if(ke.key==='ArrowRight'){ke.preventDefault();evViewGo(1);}
+      else if(ke.key==='Escape'){ke.preventDefault();closeEvView();}
+    });
+  }
+  render();_evViewPrep();
+}
+function closeEvView(){S.evView=null;render();}
+function evViewGo(d){
+  const v=S.evView;if(!v)return;const rows=_evPhotos(v.ev)||[];
+  const j=v.i+d;if(j<0||j>=rows.length)return;
+  v.i=j;v.file=null;v.fileFor=null;render();_evViewPrep();
+}
+function _evViewTS(e){const t=e.touches&&e.touches[0];_evViewX=t?t.clientX:null;}
+function _evViewTE(e){const t=e.changedTouches&&e.changedTouches[0];if(_evViewX==null||!t)return;const dx=t.clientX-_evViewX;_evViewX=null;if(Math.abs(dx)>40)evViewGo(dx<0?1:-1);}
+async function _evViewPrep(){
+  const v=S.evView;if(!v)return;
+  const row=(_evPhotos(v.ev)||[])[v.i];if(!row)return;
+  if(!_evSigned(row.path)){await _evSignNow([row.path]);if(S.evView===v)render();}
+  const url=_evSigned(row.path);if(!url)return;
+  try{
+    const res=await fetch(url);if(!res.ok)throw new Error('HTTP '+res.status);
+    const blob=await res.blob();
+    if(S.evView!==v||v.i!==(_evPhotos(v.ev)||[]).indexOf(row))return;
+    const e=EVENTS.find(x=>x&&x._dbId===v.ev);
+    const ext=/webp/.test(blob.type)?'webp':'jpg';
+    const name='myBJJ-'+(String((e&&e.title)||'event').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'event')+'-'+(v.i+1)+'.'+ext;
+    v.file=new File([blob],name,{type:blob.type||'image/webp'});v.fileFor=row.id;render();
+  }catch(err){console.warn('[mybjj] photo file:',err);}
+}
+function evViewShare(){const v=S.evView;if(v&&v.file)_shareFileNow(v.file,v.file.name);}
+function evViewDelete(){
+  const v=S.evView;if(!v||!isStaffOrOwner())return;
+  const row=(_evPhotos(v.ev)||[])[v.i];if(!row)return;
+  S.confirm={title:'Delete this photo?',message:'It comes off the event for everyone.',dangerLabel:'Delete',onConfirm:async()=>{
+    const cli=initSupabase();if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+    const r=await cli.from('event_photos').delete().eq('id',row.id).select('id');
+    if(r.error||!r.data||!r.data.length){console.warn('[mybjj] delete photo:',r.error);showSaveToast2(r.error?friendlyMutationError(r.error):'Couldn\'t delete the photo.','error');return;}
+    try{await cli.storage.from(EV_BUCKET).remove([row.path,row.thumb_path]);}catch(_){}
+    const c=S.evPh&&S.evPh[v.ev];
+    if(c&&c.rows)c.rows=c.rows.filter(x=>x.id!==row.id);
+    const left=(c&&c.rows||[]).length;
+    if(!left)S.evView=null;
+    else if(S.evView===v){v.i=Math.min(v.i,left-1);v.file=null;v.fileFor=null;_evViewPrep();}
+    showSaveToast2('Photo deleted.');
+  }};
+  render();
+}
+function rEvViewer(){
+  const v=S.evView;if(!v)return '';
+  const rows=_evPhotos(v.ev)||[];const row=rows[v.i];if(!row)return '';
+  const url=_evSigned(row.path)||_evSigned(row.thumb_path);
+  const act='display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:12px;letter-spacing:.5px;cursor:pointer';
+  const ready=!!(v.file&&v.fileFor===row.id);
+  return '<div class="cov" style="background:rgba(0,0,0,.94);align-items:center;justify-content:center;z-index:330">'
+    +'<button onclick="closeEvView()" aria-label="Close" style="position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.12);border:none;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>'
+    +'<div style="position:absolute;top:24px;left:0;right:0;text-align:center;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:13px;letter-spacing:1px;color:rgba(255,255,255,.75)">'+(v.i+1)+' / '+rows.length+'</div>'
+    +'<div ontouchstart="_evViewTS(event)" ontouchend="_evViewTE(event)" style="position:absolute;top:64px;bottom:110px;left:0;right:0;display:flex;align-items:center;justify-content:center">'
+      +(url?'<img src="'+escAttr(url)+'" alt="" style="max-width:100%;max-height:100%;object-fit:contain;display:block">':'<div style="color:rgba(255,255,255,.4)">'+_EV_PH_ICON+'</div>')
+    +'</div>'
+    +'<div style="position:absolute;bottom:34px;left:0;right:0;display:flex;justify-content:center;gap:48px">'
+      +'<button onclick="evViewShare()"'+(ready?'':' disabled')+' style="'+act+';color:#fff'+(ready?'':';opacity:.45')+'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>Share</button>'
+      +(isStaffOrOwner()?'<button onclick="evViewDelete()" style="'+act+';color:var(--red)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>Delete</button>':'')
+    +'</div></div>';
+}
+
 function rEEdit(){
   const isNew=!S.editEv;
   const e=S.editEv||{title:'',_dateIso:'',type:'competition',desc:'',link:''};
@@ -16262,8 +16814,9 @@ function rEEdit(){
     +typeRow+cdRows+tellRow
     +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
     +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="https://... (optional)"/></div>'
+    +_evCoverRowHtml(isNew?null:(e.coverPath||null))   // Events lot 1 (b2), staff only
     +'</div>'
-    +cdNote+tellNote
+    +cdNote+tellNote+_evCoverNote()
     +'</div><div class="cpg-foot">'
     +(!isNew?'<button class="bdel" onclick="delEv(\''+e.id+'\')">Delete</button>':'')
     +'<button class="bsm" onclick="closeEEdit()">Cancel</button><button class="bblue" onclick="saveEv()">Save</button></div></div></div>';
@@ -17973,7 +18526,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}${S.cdmCard?rCdmCardPage():''}${S.cdmSheet?rCdmSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}${S.cdmCard?rCdmCardPage():''}${S.cdmSheet?rCdmSheet():''}${S.cardShare?rCardShareSheet():''}${S.evAdd?rEvAddSheet():''}${S.evView?rEvViewer():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -18364,6 +18917,9 @@ function _syncEmptyDates(){
 // "Add month" + the muted [data-emptydate] flag. Filled → time through fmtT12
 // (the class cards' formatter), month as a locale short month + year.
 function _applyDateLabel(row,el){
+  // Lot 2: an fx-enhanced time/month input draws its own trigger; the row
+  // overlay and ::after label must not paint over it.
+  if(el.hasAttribute&&el.hasAttribute('data-fx')){row.removeAttribute('data-datelabel');row.removeAttribute('data-emptydate');return;}
   const v=el.value;
   const isMonth=el.type==='month';   // type="month" value is "YYYY-MM"
   const isTime=el.type==='time';     // type="time" value is "HH:MM"
@@ -18402,7 +18958,9 @@ function _applyDateLabel(row,el){
 //  - one picker at a time, in #fx-layer on <body> (outside #app): render()
 //    closes it first. Phone (<900px): the app's centred dialog. Desktop: a
 //    popover under the trigger.
-// type="time" / type="month" stay native here (next batch).
+// Lot 2: type="time" and type="month" too. Time: hours (12 h with AM/PM, as the
+// app prints times through fmtT12) and minutes in 5-minute steps; an off-step
+// value shows as it is and, untouched, saves unchanged. Month: the year/month grid.
 const _FX_MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const _FX_MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const _FX_DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -18417,6 +18975,9 @@ function _fxToday(){try{return dk(TODAY);}catch(_){return dk(new Date());}}
 function _fxP(v){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||''));return m?{y:+m[1],m:+m[2]-1,d:+m[3]}:null;}
 function _fxK(y,m,d){const x=new Date(y,m,d);return dk(x);}
 // "Sat 13 Dec 2026"
+const _FX_CLOCK='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>';
+function _fxPM(v){const m=/^(\d{4})-(\d{2})$/.exec(String(v||''));return m?{y:+m[1],m:+m[2]-1}:null;}
+function _fxPT(v){const m=/^(\d{1,2}):(\d{2})/.exec(String(v||''));return m?{h:+m[1],mi:+m[2]}:null;}
 function _fxDateTxt(v){const p=_fxP(v);if(!p)return String(v||'');const d=new Date(p.y,p.m,p.d);return _FX_DOW[d.getDay()]+' '+p.d+' '+_FX_MS[p.m]+' '+p.y;}
 // The field's name: the row's .elbl text, else aria-label, else title.
 function _fxLabel(el){
@@ -18427,7 +18988,7 @@ function _fxLabel(el){
 function _fxEnhance(root){
   _fxBind();
   const r=(root&&root.querySelectorAll)?root:document;
-  const els=r.querySelectorAll('select:not([data-fx]),input[type="date"]:not([data-fx])');
+  const els=r.querySelectorAll('select:not([data-fx]),input[type="date"]:not([data-fx]),input[type="time"]:not([data-fx]),input[type="month"]:not([data-fx])');
   for(let i=0;i<els.length;i++)_fxWire(els[i]);
 }
 function _fxWire(el){
@@ -18456,6 +19017,8 @@ function _fxWire(el){
   t._fxEl=el;el._fxTrig=t;
   t.addEventListener('click',_fxTrigClick);
   el.classList.add('fx-nat');el.tabIndex=-1;el.setAttribute('aria-hidden','true');
+  const row=el.closest&&el.closest('.erow');
+  if(row){row.removeAttribute('data-datelabel');row.removeAttribute('data-emptydate');}
   el.after(t);
   _fxHook(el);
   _fxSync(el);
@@ -18479,6 +19042,12 @@ function _fxSync(el){
     const o=el.selectedIndex>=0?el.options[el.selectedIndex]:null;
     tx=o?o.text:'';mute=!o||o.value===''||o.disabled;
     ic=t._fxNoIcon?'':'<span class="fx-ic">'+_FX_CHEV+'</span>';
+  }else if(el.type==='time'){
+    const v=el.value;tx=v?fmtT12(v):((el.dataset&&el.dataset.emptylabel)||'Add time');mute=!v;
+    ic='<span class="fx-ic">'+_FX_CLOCK+'</span>';
+  }else if(el.type==='month'){
+    const v=el.value,p=_fxPM(v);tx=p?_FX_MS[p.m]+' '+p.y:(v||((el.dataset&&el.dataset.emptylabel)||'Add month'));mute=!v;
+    ic='<span class="fx-ic">'+_FX_CAL+'</span>';
   }else{
     const v=el.value;tx=v?_fxDateTxt(v):((el.dataset&&el.dataset.emptylabel)||'Add date');mute=!v;
     ic='<span class="fx-ic">'+_FX_CAL+'</span>';
@@ -18535,8 +19104,12 @@ function _fxOpen(el){
   if(!el||!el.isConnected||el.disabled)return;
   if(_fx&&_fx.el===el){_fxClose();return;}
   _fxClose();
-  const st={el,trig:el._fxTrig||null,kind:el.tagName==='SELECT'?'list':'cal',q:'',act:-1,kb:false};
-  if(st.kind==='cal'){
+  const st={el,trig:el._fxTrig||null,kind:el.tagName==='SELECT'?'list':el.type==='time'?'time':el.type==='month'?'month':'cal',q:'',act:-1,kb:false};
+  if(st.kind==='time'){
+    const p=_fxPT(el.value);st.view='time';st.h=p?p.h:null;st.mi=p?p.mi:null;st.h0=st.h;st.mi0=st.mi;
+  }else if(st.kind==='month'){
+    const p=_fxPM(el.value)||_fxPM(_fxToday().slice(0,7));st.y=p.y;st.m=p.m;st.view='months';
+  }else if(st.kind==='cal'){
     let base=_fxP(el.value)?el.value:_fxToday();
     if(!_fxP(el.value)){if(el.min&&base<el.min)base=el.min;if(el.max&&base>el.max)base=el.max;}
     const p=_fxP(base)||_fxP(_fxToday());
@@ -18576,11 +19149,11 @@ function _fxPickDate(v){
   _fxRefocus(t);
 }
 function _fxOk(k){const el=_fx&&_fx.el;if(!el||!k)return false;return !(el.min&&k<el.min)&&!(el.max&&k>el.max);}
-function _fxTitle(){const el=_fx.el;return _fxLabel(el)||(_fx.kind==='cal'?'Pick a date':'Choose');}
+function _fxTitle(){const el=_fx.el;return _fxLabel(el)||({cal:'Pick a date',time:'Pick a time',month:'Pick a month'}[_fx.kind]||'Choose');}
 function _fxPaint(){
   if(!_fx)return;
-  const L=_fxLayerEl(),desk=_fxDesk(),cal=_fx.kind==='cal';
-  const body=cal?_fxCalHtml():_fxListWrap(desk);
+  const L=_fxLayerEl(),desk=_fxDesk(),cal=_fx.kind!=='list';
+  const body=_fx.kind==='time'?_fxTimeHtml():cal?_fxCalHtml():_fxListWrap(desk);
   const name=escAttr(_fxTitle());
   if(desk){
     let w=320;
@@ -18645,23 +19218,25 @@ function _fxRows(){
 // ---- calendar ----
 function _fxCalHtml(){
   const el=_fx.el,v=_fx.view,today=_fxToday(),ty=+today.slice(0,4),tm=+today.slice(5,7)-1;
-  const min=el.min||'',max=el.max||'';
+  const isMo=_fx.kind==='month';
+  const min=isMo?(el.min?el.min+'-01':''):(el.min||''),max=isMo?(el.max?el.max+'-31':''):(el.max||'');
+  const vpm=isMo?_fxPM(el.value):null;
   const foot=(_fx.view==='days')?('<div class="fx-foot"><button type="button" data-fx-act="today"'+(_fxOk(today)?'':' disabled')+'>Today</button>'
     +(el.required?'':'<button type="button" class="fx-clr" data-fx-act="clear">Clear</button>')+'</div>'):'';
   if(v==='years'){
     const lo=Math.min(min?+min.slice(0,4):ty-100,_fx.y),hi=Math.max(max?+max.slice(0,4):ty+10,_fx.y);
-    const vy=_fxP(el.value)?+el.value.slice(0,4):null;
+    const vy=isMo?(vpm?vpm.y:null):(_fxP(el.value)?+el.value.slice(0,4):null);
     let g='';
     for(let y=lo;y<=hi;y++){
       const ok=!(min&&y<+min.slice(0,4))&&!(max&&y>+max.slice(0,4));
       g+='<button type="button" data-fx-act="year" data-y="'+y+'" class="'+(y===_fx.y?'on':(y===ty?'td':''))+'"'+(ok?'':' disabled')+(y===vy?' aria-current="true"':'')+'>'+y+'</button>';
     }
-    return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="Back to days">'+_fx.y+'<span class="fx-ic">'+_FX_CHEV+'</span></button></div>'
+    return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="'+(isMo?'Back to months':'Back to days')+'">'+_fx.y+'<span class="fx-ic">'+_FX_CHEV+'</span></button></div>'
       +'<div class="fx-ym fx-yrs">'+g+'</div>';
   }
   if(v==='months'){
     let g='';
-    const vp=_fxP(el.value);
+    const vp=isMo?vpm:_fxP(el.value);
     for(let m=0;m<12;m++){
       const first=_fxK(_fx.y,m,1),last=_fxK(_fx.y,m+1,0);
       const ok=!(min&&last<min)&&!(max&&first>max);
@@ -18669,9 +19244,12 @@ function _fxCalHtml(){
       g+='<button type="button" data-fx-act="month" data-m="'+m+'" class="'+(on?'on':((_fx.y===ty&&m===tm)?'td':''))+'"'+(ok?'':' disabled')+'>'+_FX_MS[m]+'</button>';
     }
     const pd=min&&_fxK(_fx.y-1,11,31)<min,nd=max&&_fxK(_fx.y+1,0,1)>max;
+    const tmOk=!(min&&_fxK(ty,tm+1,0)<min)&&!(max&&_fxK(ty,tm,1)>max);
+    const mfoot=isMo?('<div class="fx-foot"><button type="button" data-fx-act="thismonth"'+(tmOk?'':' disabled')+'>This month</button>'
+      +(el.required?'':'<button type="button" class="fx-clr" data-fx-act="clear">Clear</button>')+'</div>'):'';
     return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="Pick a year">'+_fx.y+'<span class="fx-ic">'+_FX_CHEV+'</span></button>'
       +'<div class="fx-navs"><button type="button" class="fx-nav" data-fx-act="prev" aria-label="Previous year"'+(pd?' disabled':'')+'>'+_FX_ARR(-1)+'</button><button type="button" class="fx-nav" data-fx-act="next" aria-label="Next year"'+(nd?' disabled':'')+'>'+_FX_ARR(1)+'</button></div></div>'
-      +'<div class="fx-ym fx-mos">'+g+'</div>';
+      +'<div class="fx-ym fx-mos">'+g+'</div>'+mfoot;
   }
   const y=_fx.y,m=_fx.m,val=el.value,mark=el.getAttribute('data-fx-mark')||'';
   const off=(new Date(y,m,1).getDay()+6)%7,dim=new Date(y,m+1,0).getDate(),rows=Math.ceil((off+dim)/7);
@@ -18688,6 +19266,25 @@ function _fxCalHtml(){
     +'<div class="fx-wk">'+['M','T','W','T','F','S','S'].map(d=>'<div>'+d+'</div>').join('')+'</div>'
     +'<div class="fx-days">'+g+'</div>'+foot;
 }
+// ---- time ----
+function _fxTimeHtml(){
+  const el=_fx.el,h=_fx.h,mi=_fx.mi,pm=h!=null&&h>=12,h12=h==null?null:((h%12)||12);
+  const lbl=t=>'<div class="fx-grp" style="padding:10px 0 6px">'+t+'</div>';
+  const ap='<div class="fx-ym" style="grid-template-columns:repeat(2,1fr)">'
+    +['am','pm'].map(v=>'<button type="button" data-fx-act="ap" data-v="'+v+'" class="'+((h!=null&&(v==='pm')===pm)?'on':'')+'">'+v.toUpperCase()+'</button>').join('')+'</div>';
+  let hrs='';
+  [12,1,2,3,4,5,6,7,8,9,10,11].forEach(x=>{hrs+='<button type="button" data-fx-act="hr" data-h="'+x+'" class="'+(x===h12?'on':'')+'">'+x+'</button>';});
+  // 5-minute steps; a current off-step minute is kept as its own (selected) tile.
+  const ms=[];for(let x=0;x<60;x+=5)ms.push(x);
+  if(mi!=null&&ms.indexOf(mi)<0){ms.push(mi);ms.sort((a,b)=>a-b);}
+  const mins=ms.map(x=>'<button type="button" data-fx-act="min" data-mi="'+x+'" class="'+(x===mi?'on':'')+'">:'+String(x).padStart(2,'0')+'</button>').join('');
+  const cur=(h!=null&&mi!=null)?fmtT12(String(h).padStart(2,'0')+':'+String(mi).padStart(2,'0')):'';
+  return '<div class="fx-cal-h"><div class="fx-cal-t" style="cursor:default">'+escHtml(cur||'No time set')+'</div></div>'
+    +ap+lbl('Hour')+'<div class="fx-ym fx-mos" style="grid-template-columns:repeat(4,1fr)">'+hrs+'</div>'
+    +lbl('Minutes')+'<div class="fx-ym fx-mos" style="grid-template-columns:repeat(4,1fr)">'+mins+'</div>'
+    +'<div class="fx-foot">'+(el.required?'<span></span>':'<button type="button" class="fx-clr" data-fx-act="clear">Clear</button>')
+    +'<button type="button" data-fx-act="done"'+((h==null||mi==null)?' disabled':'')+'>Done</button></div>';
+}
 function _fxClick(e){
   if(!_fx)return;
   const a=e.target.closest&&e.target.closest('[data-fx-act]');
@@ -18698,6 +19295,23 @@ function _fxClick(e){
   if(k==='day'){_fxPickDate(a.getAttribute('data-k'));return;}
   if(k==='today'){_fxPickDate(_fxToday());return;}
   if(k==='clear'){_fxPickDate('');return;}
+  if(_fx.kind==='month'){
+    if(k==='month'){_fxPickDate(_fx.y+'-'+String(+a.getAttribute('data-m')+1).padStart(2,'0'));return;}
+    if(k==='thismonth'){_fxPickDate(_fxToday().slice(0,7));return;}
+    if(k==='title'){_fx.view=_fx.view==='years'?'months':'years';_fx.kb=false;_fxPaint();return;}
+  }
+  if(_fx.kind==='time'){
+    if(k==='ap'){const pm=a.getAttribute('data-v')==='pm';const h=_fx.h==null?(pm?12:0):_fx.h;_fx.h=pm?(h%12)+12:h%12;}
+    else if(k==='hr'){const h12=+a.getAttribute('data-h');const pm=_fx.h!=null?_fx.h>=12:(h12===12||h12<=6);   // no time yet: 12 and 1-6 read as PM (class hours)
+_fx.h=(h12%12)+(pm?12:0);if(_fx.mi==null)_fx.mi=0;}
+    else if(k==='min'){_fx.mi=+a.getAttribute('data-mi');if(_fx.h==null)_fx.h=9;}
+    else if(k==='done'){
+      // Untouched = the value stays exactly as it was (seconds and off-step minutes too).
+      if(_fx.h===_fx.h0&&_fx.mi===_fx.mi0){const t=_fx.kb?_fx.trig:null;_fxClose();_fxRefocus(t);return;}
+      _fxPickDate(String(_fx.h).padStart(2,'0')+':'+String(_fx.mi).padStart(2,'0'));return;
+    }
+    _fxPaint();return;
+  }
   if(k==='prev'||k==='next'){
     const d=k==='prev'?-1:1;
     if(_fx.view==='months')_fx.y+=d;
@@ -22889,7 +23503,7 @@ async function _fetchUnitScoped(c){
     // for late attendance. getDC / _occFor decide per date (_clsRunsOn).
     c.from('classes').select('id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,ends_on,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)').eq('active',true).or('ends_on.is.null,ends_on.gte.'+ATT_WIN_FROM).order('day_of_week').order('time'),
     _fetchAllPromotions(c),
-    c.from('events').select('id,legacy_id,title,date,date_text,type,description,link,competing_legacy_ids,supporting_legacy_ids,unit_legacy_ids,unit_ids,signups_close_on,pullouts_close_on').order('date'),
+    c.from('events').select('id,legacy_id,title,date,date_text,type,description,link,competing_legacy_ids,supporting_legacy_ids,unit_legacy_ids,unit_ids,signups_close_on,pullouts_close_on,cover_path').order('date'),
     c.from('programme_weeks').select('id,legacy_id,week_index,week_start,unit_id,theme,color,programs,stand_up,ground,notes').order('week_start'),
     _fetchAllAttendance(c,ATT_WIN_FROM,ATT_WIN_TO),
     // Etapa 5 — feedback hydrated from public.feedback. RLS scopes
@@ -29378,9 +29992,9 @@ async function toggleEv(id,intent){
 }
 // S.evGymSel: the editor's Gyms (unit _dbIds). New event: every active unit;
 // editing: the event's own unitDbIds (active units only, the ones the dialog lists).
-function openAddEv(){S.addEv=true;S.editEv=null;S.evTell=false;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
-function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
-function closeEEdit(){S.editEv=null;S.addEv=false;S.evTell=false;S.evGymSel=null;S.evGymDlg=null;render();}
+function openAddEv(){_evCoverReset();S.addEv=true;S.editEv=null;S.evTell=false;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
+function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;_evCoverReset();S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
+function closeEEdit(){_evCoverReset();S.editEv=null;S.addEv=false;S.evTell=false;S.evGymSel=null;S.evGymDlg=null;render();}
 // The deadline pickers stop at the event day and mark it with a dot (mock p2).
 function _evCapAttrs(d){return d?' max="'+escAttr(d)+'" data-fx-mark="'+escAttr(d)+'" data-fx-hint="'+escAttr('On or before the event, '+_dowDM(d)+'.')+'"':'';}
 function _evDateSync(){
@@ -29459,7 +30073,8 @@ function _evTypeChanged(v){
 function _evRowToLocal(r){
   return{id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[],
     signupsCloseOn:r.signups_close_on?String(r.signups_close_on).slice(0,10):null,
-    pullsCloseOn:r.pullouts_close_on?String(r.pullouts_close_on).slice(0,10):null};
+    pullsCloseOn:r.pullouts_close_on?String(r.pullouts_close_on).slice(0,10):null,
+    coverPath:r.cover_path||null};
 }
 async function saveEv(){
   const title=((document.getElementById('ev-title')||{}).value||'').trim();
@@ -29504,6 +30119,8 @@ async function saveEv(){
     payload.signups_close_on=sClose;
     payload.pullouts_close_on=pClose;
   }
+  const cov=S.evCover;   // Events lot 1: the Cover row's choice (staff only)
+  if(cov&&cov.busy){showSaveToast2('The cover is still being prepared.','error');return;}
   if(S.addEv){
     payload.legacy_id='ev'+Date.now();
     payload.competing_legacy_ids=[];
@@ -29515,6 +30132,8 @@ async function saveEv(){
       return;
     }
     EVENTS.push(_evRowToLocal(r.data));
+    // Events lot 1: the cover goes up after the row exists (its path needs the id).
+    if(!(await _evApplyCover(r.data.id,null,cov)))showSaveToast2('Event saved, but the cover didn\'t save. Try again from Edit.','error',6000);
     // Challenge Day 2C: "Tell members" -> challenge_announce, once, after the save.
     // Its failure never undoes the save: the event stays and the error is a toast.
     if(isCD&&S.evTell&&r.data.id){
@@ -29544,8 +30163,9 @@ async function saveEv(){
       // Preserve competing/supporting RSVPs (toggled by a separate code
       // path) — only refresh the fields the editor controls.
       const fresh=_evRowToLocal(r.data);
-      EVENTS[idx]={...EVENTS[idx],title:fresh.title,date:fresh.date,_dateIso:fresh._dateIso,type:fresh.type,desc:fresh.desc,link:fresh.link,units:fresh.units,unitDbIds:fresh.unitDbIds,signupsCloseOn:fresh.signupsCloseOn,pullsCloseOn:fresh.pullsCloseOn};
+      EVENTS[idx]={...EVENTS[idx],title:fresh.title,date:fresh.date,_dateIso:fresh._dateIso,type:fresh.type,desc:fresh.desc,link:fresh.link,units:fresh.units,unitDbIds:fresh.unitDbIds,signupsCloseOn:fresh.signupsCloseOn,pullsCloseOn:fresh.pullsCloseOn,coverPath:fresh.coverPath};
     }
+    if(!(await _evApplyCover(dbId,r.data.cover_path||null,cov)))showSaveToast2('Event saved, but the cover didn\'t save. Try again.','error',6000);
   }
   closeEEdit();
   showSaveToast2('Event saved.');
@@ -29567,7 +30187,16 @@ async function delEv(id){
   // .select() after delete returns the removed rows. If RLS hides the
   // row, the delete is a silent no-op (no error, no rows) — checking
   // r.data.length catches that and refuses to mutate the local array.
+  // Events lot 1: the photo rows cascade with the event; their files (and the
+  // cover) are removed from the bucket after the delete succeeds.
+  let _evFiles=[];
+  try{
+    const ph=await cli.from('event_photos').select('path,thumb_path').eq('event_id',e._dbId).order('created_at',{ascending:true});
+    _evFiles=((ph&&ph.data)||[]).flatMap(x=>[x.path,x.thumb_path]);
+  }catch(_){}
+  if(e.coverPath)_evFiles.push(e.coverPath);
   const r=await cli.from('events').delete().eq('id',e._dbId).select();
+  if(!r.error&&r.data&&r.data.length&&_evFiles.length){cli.storage.from(EV_BUCKET).remove(_evFiles).catch(()=>{});}
   if(r.error||!r.data||!r.data.length){
     console.warn('[mybjj] delEv:',r.error);
     showSaveToast2(r.error?friendlyMutationError(r.error):"Couldn't delete event",'error');
