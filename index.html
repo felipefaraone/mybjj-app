@@ -1718,7 +1718,7 @@ function openSocialEditor(subjectKey){
   if(!subjectKey)return;
   const [kind,id]=String(subjectKey).split(':');
   const row=kind==='staff'?STAFF.find(x=>x.id===id):STUDENTS.find(x=>x.id===id);
-  if(!row)return;
+  if(!row||row._peer===true)return;
   if(!_canEditSocial({kind,s:row}))return;
   // Seed the draft from the current row so the modal pre-populates.
   const handles=row.socialHandles||{};
@@ -1752,7 +1752,7 @@ function rSocialEditorModal(){
 async function saveSocialEditor(){
   const se=S.socialEdit;if(!se)return;
   const row=se.kind==='staff'?STAFF.find(x=>x.id===se.id):STUDENTS.find(x=>x.id===se.id);
-  if(!row)return;
+  if(!row||row._peer===true)return;
   // Build the social_handles payload from the draft. Validate each
   // non-empty value via _validHandle (URL / @handle / bare). Empty
   // values clear the field.
@@ -6424,7 +6424,7 @@ function _revertTarget(sid,at){
   return i<0?null:PROMOTION_LOG[i];
 }
 function revertPromo(id){
-  const s=STUDENTS.find(x=>x.id===id);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===id);if(!s||s._peer===true)return;
   const idx=_revertIdx(id);
   if(idx<0)return;
   const p=PROMOTION_LOG[idx];
@@ -6468,10 +6468,25 @@ function _bdayParts(dob){
   if(mo<1||mo>12||d<1||d>new Date(y,mo,0).getDate())return null;
   return {y,mo,d};
 }
+// Month and day of birth — THE source every birthday surface reads. An own row
+// (self, own kid) carries the full date_of_birth (s.dob); a member_peers row
+// (s._peer) carries only birthMonth / birthDay, never a year, and must never get
+// a synthetic dob. {mo,d} or null. Day validated against a leap February so a
+// 29 Feb birthday survives without a year.
+function _birthMD(s){
+  if(!s)return null;
+  if(s._peer===true){
+    const mo=Number(s.birthMonth),d=Number(s.birthDay);
+    if(!Number.isInteger(mo)||!Number.isInteger(d)||mo<1||mo>12||d<1||d>new Date(2000,mo,0).getDate())return null;
+    return {mo,d};
+  }
+  const b=_bdayParts(s.dob);
+  return b?{mo:b.mo,d:b.d}:null;
+}
 function _isBirthdayOn(s,date){
   try{
-    if(!s||!s.dob||!(date instanceof Date)||isNaN(date.getTime()))return false;
-    const b=_bdayParts(s.dob);if(!b)return false;
+    if(!s||!(date instanceof Date)||isNaN(date.getTime()))return false;
+    const b=_birthMD(s);if(!b)return false;
     const mo=date.getMonth()+1,d=date.getDate();
     if(b.mo===mo&&b.d===d)return true;
     const leap=new Date(date.getFullYear(),1,29).getMonth()===1;
@@ -6481,7 +6496,9 @@ function _isBirthdayOn(s,date){
 // Age reached on a birthday `date`. A 29 Feb dob celebrated on 28 Feb would
 // read one short there, so it is evaluated on 1 Mar instead.
 function _turnsOn(s,date){
-  const b=s&&_bdayParts(s.dob);
+  // The age needs the year: a peer row has none, so _ageFromDob(null) -> null and
+  // no "turns N" is ever shown for it.
+  const b=_birthMD(s);
   const on=(b&&b.mo===2&&b.d===29&&date.getMonth()===1&&date.getDate()===28)?new Date(date.getFullYear(),2,1):date;
   return _ageFromDob(s&&s.dob,on);
 }
@@ -6504,7 +6521,7 @@ function _bdayHash(str){
 // The student's birthday in `year` as a local Date (29 Feb -> 28 Feb in a
 // non-leap year), or null for a missing/malformed dob.
 function _bdayDateIn(s,year){
-  const b=s&&_bdayParts(s.dob);if(!b)return null;
+  const b=_birthMD(s);if(!b)return null;
   const leap=new Date(year,1,29).getMonth()===1;
   return (b.mo===2&&b.d===29&&!leap)?new Date(year,1,28):new Date(year,b.mo-1,b.d);
 }
@@ -7850,7 +7867,7 @@ function rFeedbackModal(){
 async function saveFbModal(sid){
   const txt=((document.getElementById('fb-modal-input')||{}).value||'').trim();
   if(!txt){closeFbModal();return;}
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   if(!s.feedback)s.feedback=[];
   const insName=(S.me&&S.me.name)||'Instructor';
   const dateLbl=new Date().toLocaleDateString('en-AU',{month:'short',year:'numeric'});
@@ -7872,7 +7889,7 @@ async function saveFbModal(sid){
 // Admin Actions row at the top of the profile.
 function openPromoteModal(sid, opts){
   if(!canEditClassCounts())return;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   S.promoteFor=sid;
   // Form state seeded from the student's current belt/deg. Belt change
   // re-renders so the stripe dropdown's max can react (6 on black, 4
@@ -8074,7 +8091,7 @@ async function savePromote(skipDuplicateBeltConfirm,opts){
   opts=opts||{};
   if(!S.promoteFor||!S.promoteForm)return;
   const sid=S.promoteFor;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s){closePromoteModal();return;}
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true){closePromoteModal();return;}
   const me=S.me||{};
   // Defense-in-depth: read scoped to the modal in case a future render
   // bug shadows the global S.promoteForm. Form state is the canonical
@@ -10589,12 +10606,22 @@ function _lbRowMinor(r,s){
   if(r&&typeof r.minor==='boolean')return r.minor;
   return !!((s&&s.prog==='kids')||(r&&r.audience==='kids'));
 }
+// Is staff row st the same human as student row s? THE source for every
+// student->staff match. An own row compares emails (trimmed, case-insensitive,
+// both non-empty), as before. A member_peers row has no email: it carries
+// _staffIds, the staff ids whose email matches (lower(btrim()), non-empty),
+// computed server-side so the email itself never reaches the client.
+function _isSameHumanStaff(s,st){
+  if(!s||!st)return false;
+  if(s._peer===true)return !!st._dbId&&Array.isArray(s._staffIds)&&s._staffIds.indexOf(st._dbId)>=0;
+  const em=String(s.email||'').trim().toLowerCase();
+  return !!em&&String(st.email||'').trim().toLowerCase()===em;
+}
 function _lbIdentity(r){
   const s=r&&STUDENTS.find(x=>x&&x._dbId===r.student_id)||null;
   if(!s)return {s:null,st:null,tap:''};
   const minor=_lbRowMinor(r,s);
-  const em=String(s.email||'').trim().toLowerCase();
-  const st=(em&&!minor&&s.prog!=='kids')?(STAFF.find(x=>x&&x._active!==false&&!isDevStaff(x)&&x.roleTitle!=='Admin'&&staffInUnit(x,s.unit)&&String(x.email||'').trim().toLowerCase()===em)||null):null;
+  const st=(!minor&&s.prog!=='kids')?(STAFF.find(x=>x&&x._active!==false&&!isDevStaff(x)&&x.roleTitle!=='Admin'&&staffInUnit(x,s.unit)&&_isSameHumanStaff(s,x))||null):null;
   if(st)return {s,st,tap:'data-stid="'+escAttr(st.id)+'" onclick="viewStaff(this.dataset.stid,\'community\')"'};
   if(minor&&!(isOwner()||isProfessor()||isCoach()||isGuardianOfStu(s)))return {s,st:null,tap:''};
   return {s,st:null,tap:'data-sid="'+escAttr(s.id)+'" onclick="viewStu(this.dataset.sid,\'community\')"'};
@@ -12025,11 +12052,9 @@ function rCommunityPeople(){
     // Match on email ONLY, case-insensitive, and ONLY when both sides have
     // a non-empty email — never on name (two different people can share a
     // name). Students filter to "Students" still shows the student card.
-    const instrEmails=new Set(instructors.map(st=>String(st.email||'').trim().toLowerCase()).filter(Boolean));
-    const dedupedStudents=students.filter(s=>{
-      const em=String(s.email||'').trim().toLowerCase();
-      return !(em&&instrEmails.has(em));
-    });
+    // Phase B: the match runs through _isSameHumanStaff (email for own rows,
+    // staff_ids for member_peers rows, which carry no email).
+    const dedupedStudents=students.filter(s=>!instructors.some(st=>_isSameHumanStaff(s,st)));
     list=[...instructors,...dedupedStudents]; // instructors surface first when "All"
   }
   if(beltFilter!=='all')list=list.filter(s=>String(s.belt||'').startsWith(beltFilter));
@@ -12931,7 +12956,7 @@ async function hidePromo(dbId){
   showSaveToast2('Hidden from Wall');
 }
 async function hideWelcome(dbId){
-  const s=STUDENTS.find(x=>x._dbId===dbId);if(!s)return;
+  const s=STUDENTS.find(x=>x._dbId===dbId);if(!s||s._peer===true)return;
   const prev=s._welcomeHidden;s._welcomeHidden=true;render();
   const cli=initSupabase();
   if(!cli){s._welcomeHidden=prev;render();showSaveToast2('Connection issue','error');return;}
@@ -19604,11 +19629,14 @@ async function refreshGuardianships(){
   _renderKeepingDrafts();
 }
 // The signed-in user's kids: student_ids of ACTIVE rows where they are the guardian.
-function myKidIds(){
+// list (optional): a guardianship array to read instead of the GUARDIANSHIPS
+// store. _fetchMemberStudents passes the rows it fetched in the same
+// all-or-nothing batch, so the own-row filter never depends on load order.
+function myKidIds(list){
   const uid=S.profile&&S.profile.id;
   if(!uid)return [];
   const out=[];
-  for(const g of GUARDIANSHIPS){
+  for(const g of (Array.isArray(list)?list:GUARDIANSHIPS)){
     if(g&&g.status==='active'&&g.guardian_user_id===uid&&out.indexOf(g.student_id)<0)out.push(g.student_id);
   }
   return out;
@@ -19970,7 +19998,7 @@ function rEmailEditModal(){
 function openChangeEmail(kind,sid){
   if(kind!=='student'&&kind!=='staff')return;
   const target=kind==='staff'?STAFF.find(x=>x.id===sid):STUDENTS.find(x=>x.id===sid);
-  if(!target||!target._dbId)return;
+  if(!target||target._peer===true||!target._dbId)return;
   // Self = the target row is linked to the signed-in user. Self can always
   // change their own email (via Auth confirmation flow); changing SOMEONE
   // ELSE's stays gated to owner / class-count editors (direct RPC).
@@ -20132,7 +20160,7 @@ async function saveEmailEditor(dispatch){
   const isStaff=kind==='staff';
   const isParent=kind==='kidParent';
   const target=isStaff?STAFF.find(x=>x.id===sid):STUDENTS.find(x=>x.id===sid);
-  if(!target)return;
+  if(!target||target._peer===true)return;
   const raw=(document.getElementById('em-input')||{}).value||'';
   const email=raw.trim().toLowerCase();
   if(!email)return showSaveToast2('Please enter an email address.','error');
@@ -21738,7 +21766,7 @@ function _photoSubject(sid){
     return {staff:linkedStaff?linkedStaff._dbId:null,student:linkedStudent?linkedStudent._dbId:null,user:S.profile.id};
   }
   const s=STUDENTS.find(x=>x.id===sid);
-  return (s&&s._dbId)?{staff:null,student:s._dbId,user:null}:null;
+  return (s&&!s._peer===true&&s._dbId)?{staff:null,student:s._dbId,user:null}:null;
 }
 // 170 — one pending photo per subject: a new upload supersedes the one already
 // waiting (the database does it on insert). The crop sheet says so. Starts from
@@ -22339,6 +22367,50 @@ async function _fetchAllStudents(c){
   }
   return { data: all, error: null };
 }
+// Phase B (privacy option b) — the students load for a NON-STAFF session
+// (isStaffOrOwner() false; staff and owners keep _fetchAllStudents, unchanged).
+// STUDENTS = the caller's OWN rows from the existing students select (self,
+// own kids by parent link, guardianship kids — full columns, as before)
+// UNION the adult members of the active unit from rpc('member_peers'), which
+// returns public columns only. Any other row the select returns (the
+// adult-peer branch of students_select, until Phase C drops it) is DROPPED, so
+// the app reads exactly what it will read after Phase C. "Own" is decided by
+// id only: user_id / parent_user_id = the caller, or id in myKidIds() over the
+// guardianships fetched here (same query as loadGuardianships), never by email
+// or name. A peer row that is also an own row keeps the own (full) copy.
+// All three reads are required: any error fails this slot, so
+// _fetchUnitScoped reports 'students' failed and nothing is swapped.
+// Ordered like _fetchAllStudents (created_at, id) so every consumer sees the
+// same order as before.
+async function _fetchMemberPeers(c){
+  const PAGE=1000;
+  let all=[],from=0;
+  for(let page=0;page<10;page++){                  // safety cap: 10 pages / 10k rows
+    const r=await c.rpc('member_peers')
+      .order('id',{ascending:true})
+      .range(from,from+PAGE-1);
+    if(r&&r.error)return {data:null,error:r.error};
+    const rows=(r&&r.data)||[];
+    all=all.concat(rows);
+    if(rows.length<PAGE)break;
+    from+=PAGE;
+  }
+  return {data:all,error:null};
+}
+async function _fetchMemberStudents(c){
+  const [own,peers,gs]=await Promise.all([_fetchAllStudents(c),_fetchMemberPeers(c),_fetchAllGuardianships(c)]);
+  if(own.error)return {data:null,error:own.error};
+  if(peers.error)return {data:null,error:peers.error};
+  if(gs.error)return {data:null,error:gs.error};
+  const uid=(S.profile&&S.profile.id)||null;
+  const kidIds=new Set(myKidIds(gs.data));
+  const mine=(own.data||[]).filter(r=>r&&r.id&&((uid&&(r.user_id===uid||r.parent_user_id===uid))||kidIds.has(r.id)));
+  const mineIds=new Set(mine.map(r=>r.id));
+  const peerRows=(peers.data||[]).filter(r=>r&&r.id&&!mineIds.has(r.id)).map(r=>({...r,_peer:true}));
+  const t=v=>{const n=Date.parse(v);return Number.isNaN(n)?0:n;};
+  const all=mine.concat(peerRows).sort((a,b)=>(t(a.created_at)-t(b.created_at))||String(a.id).localeCompare(String(b.id)));
+  return {data:all,error:null};
+}
 // Unit-scoped data loads ALL-OR-NOTHING. Fetch phase: the 14 queries below,
 // unchanged, plus an `ok` flag. A query fails if its promise rejected OR it
 // resolved with `.error`. Every query is REQUIRED except
@@ -22348,7 +22420,8 @@ const _UNIT_SCOPED_OPTIONAL=[9];
 const _UNIT_SCOPED_NAMES=['students','staff','classes','promotions','events','programme_weeks','attendance','feedback','trial_bookings','visitor_students_for_unit','class_exceptions','trial_sessions','staff_units','posts'];
 async function _fetchUnitScoped(c){
   const res=await Promise.allSettled([
-    _fetchAllStudents(c),
+    // Phase B: non-staff sessions read own rows + member_peers (see above).
+    isStaffOrOwner()?_fetchAllStudents(c):_fetchMemberStudents(c),
     // RLS-2 — staff.feedback dropped from the select; Head Instructor
     // Notes now live in public.staff_notes and are fetched lazily per
     // STAFF row by _fetchStaffNotes when the owner opens the profile.
@@ -22408,6 +22481,23 @@ async function _fetchUnitScoped(c){
 // Apply phase: the mapping/assignment code, moved verbatim. Runs only when the
 // fetch phase came back ok, so the per-store `else if(x.error)` branches below
 // are now reachable only for the optional visitors query.
+// Phase B — the one hook in the students mapper for member_peers rows
+// (r._peer, set by _fetchMemberStudents). Own and staff-path rows return o
+// untouched. A peer row keeps every field member_peers returns and gets NULL
+// for every field it does not: the mapper's defaults (0 counts, [] journey,
+// 'ok' standing, false gi) would otherwise be invented values. Adds _peer,
+// birthMonth / birthDay (no year; read through _birthMD) and _staffIds (read
+// through _isSameHumanStaff).
+const _PEER_ABSENT=['_parentUserId','_parentStudentId','_parent2StudentId','email','lastName','total','giTotal','nogiTotal','grade','giGrade','nogiGrade','gender','journey','parentName','parentPhone','parentEmail','parent2Name','parent2Phone','parent2Email','dob','phone','weightKg','heightCm','ecName','ecPhone','_lastMarkerDate','hasMybjjGi','standing','membershipLevel','holdNote','convertedAt','waiverToken','waiverSentAt','waiverSignedAt','parentUserName'];
+function _stuPeerFields(r,o){
+  if(!r||r._peer!==true)return o;
+  for(const k of _PEER_ABSENT)o[k]=null;
+  o._peer=true;
+  o.birthMonth=(r.birth_month==null)?null:Number(r.birth_month);
+  o.birthDay=(r.birth_day==null)?null:Number(r.birth_day);
+  o._staffIds=Array.isArray(r.staff_ids)?r.staff_ids.slice():[];
+  return o;
+}
 function _applyUnitScoped(res,uMap){
   const get=(i)=>res[i].status==='fulfilled'?res[i].value:{data:null,error:res[i].reason};
   const st=get(0),sf=get(1),cl=get(2),pm=get(3),ev=get(4),pw=get(5),at=get(6),fb=get(7),tr=get(8),vs=get(9),ce=get(10),ts=get(11),su=get(12);
@@ -22431,7 +22521,7 @@ function _applyUnitScoped(res,uMap){
     // Postgres numeric as String to avoid precision loss; wrap with
     // Number() so downstream math (sort, eligibility, formatStat)
     // compares numerically instead of lexicographically.
-    STUDENTS=st.data.map(r=>({id:r.legacy_id,_dbId:r.id,_userId:r.user_id||null,_parentUserId:r.parent_user_id||null,_parentStudentId:r.parent_student_id||null,_parent2StudentId:r.parent2_student_id||null,_active:r.active!==false,email:r.email||null,name:r.full_name,firstName:r.first_name||null,lastName:r.last_name||null,belt:r.belt,deg:r.degree,total:Number(r.total||0),giTotal:Number(r.gi_classes||0),nogiTotal:Number(r.nogi_classes||0),grade:Number(r.grade||0),giGrade:Number(r.gi_grade||0),nogiGrade:Number(r.nogi_grade||0),initials:r.initials,prog:r.prog,unit:uMap[r.unit_id]||null,gender:r.gender,journey:r.journey||[],feedback:[],photoUrl:r.photo_url||null,parentName:r.parent_name||null,parentPhone:r.parent_phone||null,parentEmail:r.parent_email||null,parent2Name:r.parent2_name||null,parent2Phone:r.parent2_phone||null,parent2Email:r.parent2_email||null,dob:r.date_of_birth||null,phone:r.phone||null,weightKg:r.weight_kg||null,heightCm:r.height_cm||null,ecName:r.emergency_contact_name||null,ecPhone:r.emergency_contact_phone||null,_createdAt:r.created_at||null,_lastMarkerDate:r.last_marker_date||null,hasMybjjGi:!!r.has_mybjj_gi,socialHandles:r.social_handles||{},trainingStartedAt:r.training_started_at||null,bjjStartDate:r.bjj_start_date||null,standing:r.standing||'ok',membershipLevel:r.membership_level||null,holdNote:r.hold_note||null,_welcomeHidden:!!r.welcome_hidden,convertedAt:r.converted_at||null,waiverToken:r.waiver_token||null,waiverSentAt:r.waiver_sent_at||null,waiverSignedAt:r.waiver_signed_at||null,_safety:false,parentUserName:(r.parent_user&&r.parent_user.full_name)||null}));
+    STUDENTS=st.data.map(r=>_stuPeerFields(r,{id:r.legacy_id,_dbId:r.id,_userId:r.user_id||null,_parentUserId:r.parent_user_id||null,_parentStudentId:r.parent_student_id||null,_parent2StudentId:r.parent2_student_id||null,_active:r.active!==false,email:r.email||null,name:r.full_name,firstName:r.first_name||null,lastName:r.last_name||null,belt:r.belt,deg:r.degree,total:Number(r.total||0),giTotal:Number(r.gi_classes||0),nogiTotal:Number(r.nogi_classes||0),grade:Number(r.grade||0),giGrade:Number(r.gi_grade||0),nogiGrade:Number(r.nogi_grade||0),initials:r.initials,prog:r.prog,unit:uMap[r.unit_id]||null,gender:r.gender,journey:r.journey||[],feedback:[],photoUrl:r.photo_url||null,parentName:r.parent_name||null,parentPhone:r.parent_phone||null,parentEmail:r.parent_email||null,parent2Name:r.parent2_name||null,parent2Phone:r.parent2_phone||null,parent2Email:r.parent2_email||null,dob:r.date_of_birth||null,phone:r.phone||null,weightKg:r.weight_kg||null,heightCm:r.height_cm||null,ecName:r.emergency_contact_name||null,ecPhone:r.emergency_contact_phone||null,_createdAt:r.created_at||null,_lastMarkerDate:r.last_marker_date||null,hasMybjjGi:!!r.has_mybjj_gi,socialHandles:r.social_handles||{},trainingStartedAt:r.training_started_at||null,bjjStartDate:r.bjj_start_date||null,standing:r.standing||'ok',membershipLevel:r.membership_level||null,holdNote:r.hold_note||null,_welcomeHidden:!!r.welcome_hidden,convertedAt:r.converted_at||null,waiverToken:r.waiver_token||null,waiverSentAt:r.waiver_sent_at||null,waiverSignedAt:r.waiver_signed_at||null,_safety:false,parentUserName:(r.parent_user&&r.parent_user.full_name)||null}));
     got=true;
   }else if(st.error)console.warn('[mybjj] hydrate students:',st.error);
   if(sf.data&&sf.data.length){
@@ -25530,7 +25620,7 @@ function rClassAddStudentModal(){
 async function addStudentToClass(cid,legacyId){
   if(!S.classAdd||S.classAdd.saving)return;
   const c=_parseCID(cid);if(!c)return;
-  const s=STUDENTS.find(x=>x.id===legacyId)||(S.classAdd&&S.classAdd._extra&&S.classAdd._extra[legacyId])||null;if(!s||!s._dbId)return;
+  const s=STUDENTS.find(x=>x.id===legacyId)||(S.classAdd&&S.classAdd._extra&&S.classAdd._extra[legacyId])||null;if(!s||s._peer===true||!s._dbId)return;
   if(isClassLocked(cid)){showSaveToast2('Can’t mark attendance more than '+STAFF_FUTURE_LIMIT_DAYS+' days ahead.','error');return;}
   // "Already on this class" by class identity (tt.classId), not (date,time).
   const tt=_occFor(c.date+'_'+c.time+'_'+c.legacy);   // Phase B1 — resolves exceptions (cancelled/override/oneoff); {} when unresolved
@@ -25543,7 +25633,7 @@ async function addStudentToClass(cid,legacyId){
 async function _doAddStudentToClass(cid,legacyId,classValue){
   if(!S.classAdd||S.classAdd.saving)return;
   const c=_parseCID(cid);if(!c)return;
-  const s=STUDENTS.find(x=>x.id===legacyId)||(S.classAdd&&S.classAdd._extra&&S.classAdd._extra[legacyId])||null;if(!s||!s._dbId)return;
+  const s=STUDENTS.find(x=>x.id===legacyId)||(S.classAdd&&S.classAdd._extra&&S.classAdd._extra[legacyId])||null;if(!s||s._peer===true||!s._dbId)return;
   if(isClassLocked(cid)){showSaveToast2('Can’t mark attendance more than '+STAFF_FUTURE_LIMIT_DAYS+' days ahead.','error');return;}
   const tt=_occFor(c.date+'_'+c.time+'_'+c.legacy);   // Phase B1 — resolves exceptions (cancelled/override/oneoff); {} when unresolved
   // Multi-unit — attendance.unit_id is the CLASS's unit (where the class
@@ -25863,7 +25953,7 @@ function profileBack(){
 }
 function openFb(sid){S.addFb=sid;render();}
 function newId(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(_){}return'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&0x3|0x8)).toString(16);});}
-function saveFb(sid){const txt=document.getElementById('fb-input')?.value;if(!txt)return;const s=STUDENTS.find(x=>x.id===sid);if(!s)return;if(!s.feedback)s.feedback=[];const insName=(S.me&&S.me.name)||'Prof. Mario';const dateLbl=new Date().toLocaleDateString('en-AU',{month:'short',year:'numeric'});const fbId=newId();s.feedback.unshift({_dbId:fbId,ins:insName,date:dateLbl,_isoDate:dk(new Date()),_createdAt:new Date().toISOString(),text:txt});S.addFb=null;render();if(s._dbId){withSb(c=>c.from('feedback').insert({id:fbId,student_id:s._dbId,instructor_id:meStaffDbId(),text:txt,date:dk(new Date())}),'insert feedback');}}
+function saveFb(sid){const txt=document.getElementById('fb-input')?.value;if(!txt)return;const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;if(!s.feedback)s.feedback=[];const insName=(S.me&&S.me.name)||'Prof. Mario';const dateLbl=new Date().toLocaleDateString('en-AU',{month:'short',year:'numeric'});const fbId=newId();s.feedback.unshift({_dbId:fbId,ins:insName,date:dateLbl,_isoDate:dk(new Date()),_createdAt:new Date().toISOString(),text:txt});S.addFb=null;render();if(s._dbId){withSb(c=>c.from('feedback').insert({id:fbId,student_id:s._dbId,instructor_id:meStaffDbId(),text:txt,date:dk(new Date())}),'insert feedback');}}
 // G17.2d — feedback delete now flows through the generic confirm modal
 // + delete_feedback RPC (migration 51). The RPC cascades a dismiss to
 // any notification(s) keyed to the feedback row so the recipient's
@@ -25871,7 +25961,7 @@ function saveFb(sid){const txt=document.getElementById('fb-input')?.value;if(!tx
 // author) is enforced both at the call site (canDeleteFeedback) and
 // inside the RPC.
 function deleteFeedback(sid,idx){
-  const s=STUDENTS.find(x=>x.id===sid);if(!s||!s.feedback||!s.feedback[idx])return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true||!s.feedback||!s.feedback[idx])return;
   const entry=s.feedback[idx];
   if(!entry||!canDeleteFeedback(entry))return;
   openConfirm({
@@ -25882,7 +25972,7 @@ function deleteFeedback(sid,idx){
   });
 }
 async function deleteFeedbackAction(sid,idx){
-  const s=STUDENTS.find(x=>x.id===sid);if(!s||!s.feedback||!s.feedback[idx])throw new Error('feedback missing');
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true||!s.feedback||!s.feedback[idx])throw new Error('feedback missing');
   const entry=s.feedback[idx];
   // Optimistic local splice; rollback on RPC error.
   s.feedback.splice(idx,1);render();
@@ -25909,7 +25999,7 @@ function ecRecalc(){
   if(totEl)totEl.textContent=formatStat(tot)+' class'+(tot===1?'':'es');
 }
 function saveEditCounts(sid){
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const num=(id)=>{const el=document.getElementById(id);const v=el?Number(el.value):NaN;return Number.isFinite(v)?v:NaN;};
   const total=num('ec-total-input');
   const grade=num('ec-grade');
@@ -25990,7 +26080,7 @@ function ppPreset(n){ const el=document.getElementById('pp-value'); if(el){el.va
 async function savePrivate(sid){
   if(!isStaffOrOwner())return;                 // gate the write path (defense-in-depth)
   if(S.privateSaving)return;                   // double-submit guard
-  const s=STUDENTS.find(x=>x.id===sid); if(!s||!s._dbId){showSaveToast2('Student not found','error');return;}
+  const s=STUDENTS.find(x=>x.id===sid); if(!s||s._peer===true||!s._dbId){showSaveToast2('Student not found','error');return;}
   const dateEl=document.getElementById('pp-date');
   const valEl=document.getElementById('pp-value');
   const instrEl=document.getElementById('pp-instr');
@@ -26283,7 +26373,7 @@ function scrollProfileAnchor(id){
 // inputs into the draft before re-render — without this the user's
 // edits on tab N would be wiped when they switch to tab M.
 function openEditStu(sid){
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const viewerId=S.profile&&S.profile.id;
   const isSelf=!!(viewerId&&s._userId&&s._userId===viewerId);
   // G14.1 — a guardian of the kid can edit the linked student. edit_student_self
@@ -26457,7 +26547,7 @@ function setEditStuProg(val){
 async function clearStudentGuardian(sid){
   if(!isStaffOrOwner())return;
   sid=sid||S.editStuFor||S.viewStu;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   if(!confirm('Clear this student’s guardian details?\n\nName, email, phone and the parent login link are removed. This does not touch attendance or history.'))return;
   const prev={parentName:s.parentName,parentEmail:s.parentEmail,parentPhone:s.parentPhone,parentUserId:s._parentUserId};
   s.parentName=null;s.parentEmail=null;s.parentPhone=null;s._parentUserId=null;
@@ -26520,7 +26610,7 @@ function setTransferPick(sid,unitDbId){
   render();
 }
 function askTransferStudent(sid){
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const pick=(S.transferPick&&S.transferPick.sid===sid)?S.transferPick.unitDbId:null;
   const dest=UNITS.find(u=>u._dbId===pick);
   if(!dest)return;
@@ -26928,7 +27018,7 @@ ${body}
 
 async function saveEditStu(){
   const sid=S.editStuFor||S.viewStu;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   _captureEditStuTab();
   const D=S.editStuDraft||{};
   const err=document.getElementById('es-err');const errTxt=document.getElementById('es-err-txt');
@@ -27308,7 +27398,7 @@ function _kgRow(kidDbId,gid){
   return (slot&&slot.rows||[]).find(r=>r.id===gid)||null;
 }
 async function kgDecide(kidSid,gid,approve){
-  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||S._kgBusy)return;
+  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||kid._peer===true||S._kgBusy)return;
   const cli=initSupabase();if(!cli)return showSaveToast2('Connection issue','error');
   S._kgBusy=gid;_renderKeepingDrafts();
   let r;
@@ -27323,7 +27413,7 @@ async function kgDecide(kidSid,gid,approve){
   await refreshGuardianships();
 }
 function kgAskRemove(kidSid,gid){
-  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid)return;
+  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||kid._peer===true)return;
   const row=_kgRow(kid._dbId,gid);
   const name=(row&&(row.display_name||row.email))||'this person';
   const kidFirst=(kid.name||'').split(' ')[0]||'this child';
@@ -27375,7 +27465,7 @@ async function submitGuardianSheet(){
   const g=S.guardianSheet;if(!g||g.busy)return;
   _gsReadInputs();
   const kid=STUDENTS.find(x=>x.id===g.kidSid);
-  if(!kid||!kid._dbId){g.err='This child isn’t loaded. Close and try again.';render();return;}
+  if(!kid||kid._peer===true||!kid._dbId){g.err='This child isn’t loaded. Close and try again.';render();return;}
   const name=g.name.trim(),email=g.email.trim().toLowerCase(),rel=g.rel.trim();
   let err='';
   if(!email)err='Enter an email address.';
@@ -27406,7 +27496,7 @@ async function submitGuardianSheet(){
   await refreshGuardianships();
 }
 async function kgLinkMember(kidSid,adultDbId){
-  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||!kid._dbId)return;
+  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||kid._peer===true||!kid._dbId)return;
   const adult=STUDENTS.find(x=>x._dbId===adultDbId);
   S.parentPicker=null;_renderKeepingDrafts();
   const cli=initSupabase();if(!cli)return showSaveToast2('Connection issue','error');
@@ -27478,7 +27568,7 @@ function filterParentPickerDom(){
   const emp=document.getElementById('pp-empty');if(emp)emp.style.display=vis===0?'':'none';
 }
 async function pickParentStudent(kidSid,adultDbId){
-  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid)return;
+  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||kid._peer===true)return;
   const adult=STUDENTS.find(x=>x._dbId===adultDbId);
   // Adults only, active, real row, and never the kid itself — the picker already
   // filters to this, re-checked here so a stale DOM can't link nonsense.
@@ -27496,7 +27586,7 @@ async function pickParentStudent(kidSid,adultDbId){
 }
 async function unlinkParentStudent(kidSid){
   if(!isStaffOrOwner())return;
-  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid)return;
+  const kid=STUDENTS.find(x=>x.id===kidSid);if(!kid||kid._peer===true)return;
   _captureEditStuTab(); // preserve any in-flight Guardian-tab edits across the render
   const prev=kid._parentStudentId;
   if(!prev){render();return;}
@@ -27547,7 +27637,7 @@ function rParentPicker(){
 async function markStudentInactive(sid){
   if(!canEditClassCounts())return;
   sid=sid||S.viewStu;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const first=(s.name||'').split(' ')[0]||'this student';
   if(!confirm('Mark '+first+' as inactive?\n\nThey’ll be hidden from the Roster but all their history is preserved. You can reactivate any time.'))return;
   const prev=s._active;
@@ -27564,7 +27654,7 @@ async function markStudentInactive(sid){
 async function reactivateStudent(sid){
   if(!canEditClassCounts())return;
   sid=sid||S.viewStu;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const first=(s.name||'').split(' ')[0]||'this student';
   const prev=s._active;
   s._active=true;
@@ -27602,7 +27692,7 @@ function openWaiverSheet(sid){ if(!isStaffOrOwner())return; S.waiverSheet=sid; r
 function closeWaiverSheet(){ if(S.waiverSheet){ S.waiverSheet=null; render(); } }
 function rWaiverSheet(){
   if(!S.waiverSheet)return '';
-  const s=STUDENTS.find(x=>x.id===S.waiverSheet);if(!s){return '';}
+  const s=STUDENTS.find(x=>x.id===S.waiverSheet);if(!s||s._peer===true){return '';}
   const first=(s.name||'').split(' ')[0]||'this member';
   return `<div class="cov" onclick="closeWaiverSheet()" style="align-items:flex-end;justify-content:center;z-index:300"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px 16px 0 0;max-width:440px;width:100%;margin:0;padding:22px 20px calc(env(safe-area-inset-bottom) + 20px)">
 <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:4px">Send ${escHtml(first)} a health check</div>
@@ -27723,7 +27813,7 @@ ${qrArea}
 // full status + body so a stamped "Sent" can never lie about an email that failed.
 async function emailWaiverLink(sid){
   if(!isStaffOrOwner())return;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s||!s._dbId)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true||!s._dbId)return;
   const cli=initSupabase();if(!cli){showSaveToast2('Connection issue','error');return;}
   let session=null;
   try{ const r=await cli.auth.getSession(); session=r&&r.data&&r.data.session; }catch(_){}
@@ -27810,7 +27900,7 @@ async function emailTrialWaiver(trialDbId){
 async function deleteStudent(sid){
   if(!isOwner())return;
   sid=sid||S.viewStu;
-  const s=STUDENTS.find(x=>x.id===sid);if(!s)return;
+  const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
   const first=((s.name||'').split(' ')[0]||'').trim();
   if(!first)return;
   if(!confirm('Delete '+s.name+' permanently?\n\nThis cannot be undone.'))return;
@@ -27928,7 +28018,7 @@ function closeJny(){S.editJny=null;render();}
 function saveJny(){
   if(!S.editJny)return;
   const{sid,idx,isNew}=S.editJny;
-  const s=getJnyTarget(sid);if(!s)return;
+  const s=getJnyTarget(sid);if(!s||s._peer===true)return;
   const existing=isNew?null:(s.journey&&s.journey[idx]);
   const isAuto=!!(existing&&existing.auto);
   // Scope every input lookup to #jm-editor so a stale duplicate of the
