@@ -306,38 +306,24 @@ html,body{overscroll-behavior-y:none}
    right-align the value but flipped the whole control, moving the arrow to the
    left on every engine. Do not reintroduce it.) */
 .einput,.esel{flex:1;background:none;border:none;outline:none;font-family:'Barlow',sans-serif;font-size:14px;color:var(--text);text-align:right;caret-color:var(--blue)}.esel{cursor:pointer;text-align-last:right}.einput::placeholder{color:var(--text3)}
-/* iOS Safari renders input[type=date] with a default intrinsic width,
- * extra inner padding, and a calendar-picker indicator that drifts
- * the visible value away from the row's right edge — making the DOB
- * row look misaligned next to the text inputs in Edit profile.
- * The rules below normalize the date input to match .einput exactly:
- *   - kill the appearance default + min-width
- *   - 0 padding / margin / min-height (parent .erow controls spacing)
- *   - right-align both the field and the value pseudo-element
- *   - tighten the calendar icon so it sits flush at the right edge
- */
-.einput[type="date"],.einput[type="time"]{
+/* iOS Safari gives input[type=time] a default intrinsic width and inner
+ * padding that drift the value away from the row's right edge. These rules
+ * normalise it to match .einput. (Date inputs no longer show natively: the
+ * app's own picker draws them, see the fx block below.) */
+.einput[type="time"]{
   -webkit-appearance:none;appearance:none;
   min-height:0;min-width:0;padding:0;margin:0;line-height:1.2;
   text-align:right;direction:ltr;
 }
-.einput[type="date"]::-webkit-date-and-time-value,.einput[type="time"]::-webkit-date-and-time-value{
+.einput[type="time"]::-webkit-date-and-time-value{
   text-align:right;padding:0;margin:0;
 }
-.einput[type="date"]::-webkit-calendar-picker-indicator{
-  margin:0 0 0 6px;padding:0;opacity:.55;cursor:pointer;
-}
-.einput[type="date"]::-webkit-inner-spin-button,
-.einput[type="date"]::-webkit-clear-button{display:none;-webkit-appearance:none;}
-/* Empty-date affordance. iOS Safari renders an EMPTY input[type=date] fully
-   blank — no dd/mm/yyyy, no calendar icon — so an unset date row is invisible
-   and there's nothing to tap (John couldn't add a DOB). _syncEmptyDates()
-   flags rows whose date input has no value with [data-emptydate] (removed the
-   instant a date is picked), and we paint a muted "Add date" where the value
-   would sit. Targets input[type=date] broadly (ev-date isn't .einput). Only
-   empty rows get the attribute, so a FILLED field is byte-for-byte unchanged. */
-/* Every date row is flagged [data-datelabel] by _syncEmptyDates (the formatted
-   value, or "Add date" when empty). The real input is laid transparent OVER
+/* Empty-value affordance for TIME and MONTH inputs (date inputs use the app's
+   own picker now, see the fx block). iOS Safari renders an EMPTY one fully
+   blank, so _syncEmptyDates() flags its row with [data-emptydate] and a muted
+   "Add time" / "Add month" is painted where the value would sit. */
+/* Every time/month row is flagged [data-datelabel] by _syncEmptyDates (the formatted
+   value, or the "Add ..." text when empty). The real input is laid transparent OVER
    the whole row so a tap lands natively on it and iOS opens the picker itself
    — showPicker() invoked from a delegated handler is blocked on iOS Safari.
    The value/placeholder is painted by ::after (input is opacity:0). No date
@@ -347,10 +333,84 @@ html,body{overscroll-behavior-y:none}
    non-input children (only the .elbl label — no date row has an interactive
    child) are made pass-through, so a tap ANYWHERE on the row hits the input
    and opens the picker (not just the right edge over the input's value area). */
-.erow[data-datelabel] input[type="date"],.erow[data-datelabel] input[type="month"],.erow[data-datelabel] input[type="time"]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;padding:0;border:none;z-index:2}
+.erow[data-datelabel] input[type="month"],.erow[data-datelabel] input[type="time"]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;padding:0;border:none;z-index:2}
 .erow[data-datelabel]>*:not(input){pointer-events:none}
 .erow[data-datelabel]::after{content:attr(data-datelabel);position:absolute;right:16px;top:50%;transform:translateY(-50%);font-family:'Barlow',sans-serif;font-size:14px;color:var(--text);pointer-events:none}
 .erow[data-emptydate]::after{color:var(--text3)}
+/* ===== fx: the app's own dropdown and date picker (one look on iPhone and desktop) =====
+   The native <select> / <input type=date> stays in the DOM as the source of truth and is
+   hidden (.fx-nat); a .fx-trig <button> placed right after it copies its class and inline
+   style. :where() keeps the button reset at zero specificity, so the copied class and
+   inline style always win. The open picker lives in #fx-layer on <body>, outside #app. */
+:where(.fx-trig){-webkit-appearance:none;appearance:none;background:none;border:none;margin:0;padding:0;font:inherit;color:inherit;text-align:inherit;line-height:inherit;cursor:pointer;min-width:0;border-radius:0}
+.fx-trig{direction:ltr}
+.fx-trig:disabled{cursor:default;opacity:.55}
+.fx-trig:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.fx-in{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.fx-l>.fx-in{justify-content:flex-start}.fx-c>.fx-in{justify-content:center}.fx-r>.fx-in{justify-content:flex-end}
+.fx-tv{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-tv.fx-mute{color:var(--text3)}
+.fx-ic{color:var(--text3);display:inline-flex;flex-shrink:0}
+.fx-nat{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;clip-path:inset(50%)!important;flex:none!important}
+/* Boxed selects (_selWrap): the trigger takes the select's place beside the .selchev. */
+.selwrap>.fx-trig{padding-right:38px}
+.selwrap>.fx-trig:focus-visible{outline:none}
+.selwrap:has(>.fx-trig:focus-visible){outline:2px solid var(--blue);outline-offset:2px}
+.selwrap>.fx-trig:disabled{opacity:1}.selwrap>.fx-trig:disabled+.selchev,.selwrap:hover>.fx-trig:disabled+.selchev{opacity:.45;color:var(--text3)}
+.selwrap-block>.fx-trig{flex:1;min-width:0;width:100%}
+#fx-layer{position:fixed;inset:0;z-index:1000;pointer-events:none}
+#fx-layer>*{pointer-events:auto}
+#fx-layer .cov{z-index:auto}
+.fx-pop{font-family:'Barlow',sans-serif}
+.fx-float{position:fixed;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,.18);box-sizing:border-box;max-height:calc(100vh - 16px);overflow-y:auto}
+.fx-ttl{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:12px}
+.fx-ttl.fx-has-hint{margin-bottom:2px}
+.fx-hint{font-size:12px;color:var(--text3);margin-bottom:12px}
+.fx-search{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:10px;height:40px;padding:0 12px;color:var(--text3);margin-bottom:10px;box-sizing:border-box}
+.fx-float .fx-search{margin:4px 4px 6px}
+.fx-q{flex:1;min-width:0;background:none;border:none;outline:none;font-family:'Barlow',sans-serif;font-size:14px;color:var(--text);padding:0;-webkit-appearance:none;appearance:none}
+.fx-q::placeholder{color:var(--text3)}
+.fx-pop .fx-list{padding:0;overflow:hidden;margin-bottom:0;position:relative}
+.fx-pop .fx-list.fx-long{max-height:360px;overflow-y:auto}
+.fx-float .fx-list{border-radius:10px}
+.fx-opt{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;font-size:14px;color:var(--text)}
+.fx-opt.bt{border-top:1px solid var(--border)}
+.fx-opt .fx-ot{flex:1;min-width:0}
+.fx-opt.on{background:var(--blue-tint);color:var(--blue);font-weight:600}
+.fx-opt.dis{color:var(--text3);opacity:.6;cursor:default}
+.fx-opt.act:not(.on){background:var(--input-bg)}
+@media(hover:hover){.fx-opt:not(.on):not(.dis):hover{background:var(--input-bg)}}
+.fx-grp{font-family:'Barlow Condensed',sans-serif;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--text3);padding:12px 14px 6px}
+.fx-grp.bt{border-top:1px solid var(--border)}
+.fx-none{padding:14px;font-size:13px;color:var(--text3)}
+.fx-cal-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.fx-cal-t{display:inline-flex;align-items:center;gap:4px;background:none;border:none;padding:4px 6px;margin-left:-6px;border-radius:8px;cursor:pointer;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:16px;color:var(--text);letter-spacing:.3px}
+.fx-cal-t .fx-ic{color:var(--text3)}
+.fx-navs{display:flex;gap:6px}
+.fx-nav{width:32px;height:32px;border-radius:50%;background:var(--input-bg);border:1px solid var(--border);color:var(--text2);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.fx-nav:disabled{opacity:.4;cursor:default}
+.fx-wk,.fx-days{display:grid;grid-template-columns:repeat(7,1fr)}
+.fx-wk{margin-bottom:6px}
+.fx-wk>div{text-align:center;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:1px;color:var(--text3)}
+.fx-days{row-gap:4px}
+.fx-d{display:flex;justify-content:center}
+.fx-d>button,.fx-ym>button{position:relative;display:flex;align-items:center;justify-content:center;background:none;border:none;padding:0;cursor:pointer;font-family:'Barlow',sans-serif;font-size:14px;color:var(--text)}
+.fx-d>button{width:36px;height:36px;border-radius:50%}
+.fx-d>button:disabled,.fx-ym>button:disabled{color:var(--text3);opacity:.45;cursor:default}
+.fx-d>button.td,.fx-ym>button.td{box-shadow:inset 0 0 0 1.5px var(--blue);color:var(--blue);font-weight:600}
+.fx-d>button.on,.fx-ym>button.on{background:var(--blue);color:#fff;font-weight:600;box-shadow:none}
+.fx-d>button.kf{outline:2px solid var(--blue);outline-offset:1px}
+@media(hover:hover){.fx-d>button:not(:disabled):not(.on):hover,.fx-ym>button:not(:disabled):not(.on):hover{background:var(--input-bg)}}
+.fx-dot{position:absolute;bottom:3px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--blue)}
+.fx-d>button.on .fx-dot{background:#fff}
+.fx-ym{display:grid;gap:6px}
+.fx-ym>button{height:42px;border-radius:10px}
+.fx-ym.fx-yrs{grid-template-columns:repeat(4,1fr);max-height:264px;overflow-y:auto;position:relative}
+.fx-ym.fx-mos{grid-template-columns:repeat(3,1fr)}
+.fx-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+.fx-foot>button{background:none;border:none;padding:6px 0;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:13px;letter-spacing:.5px;color:var(--blue);cursor:pointer}
+.fx-foot>button.fx-clr{color:var(--text3)}
+.fx-foot>button:disabled{opacity:.4;cursor:default}
 /* Crop zoom slider. Scoped to .crop-zoom so it can never restyle another range
    input later. -webkit-appearance:none on BOTH the input and the thumb is load-
    bearing: without it Safari ignores the track and thumb rules entirely and
@@ -2286,7 +2346,7 @@ function _monthSelectHTML(id,options,selKey,onchange){
   // in _selWrap. The box (border/radius/bg/height) moved from the wrapper
   // back onto the <select>, so every boxed select is built the same way.
   const selStyle="width:100%;height:var(--ctrl-h);box-sizing:border-box;background-color:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0 38px 0 14px;font-family:Barlow,sans-serif;font-weight:500;font-size:13px;color:var(--text2);outline:none;cursor:pointer;line-height:1";
-  return _selWrap('<select'+idAttr+' onchange="'+onchange+'" style="'+selStyle+'">'+opts+'</select>','selwrap-block','--selr:8px');
+  return _selWrap('<select'+idAttr+' onchange="'+onchange+'" aria-label="Month" style="'+selStyle+'">'+opts+'</select>','selwrap-block','--selr:8px');
 }
 // Etapa 3 — INS hardcoded instructor list deleted. Dropdowns now read
 // the hydrated STAFF array (filtered to active rows) and render each
@@ -5324,7 +5384,7 @@ function setJnyDeclField(k,v){
     const degs=_jnyDeclDegs(stu,st.belt);
     if(degs.indexOf(st.deg|0)<0)st.deg=degs.length?degs[0]:0;
     const sel=document.getElementById('jd-deg');
-    if(sel&&stu)sel.innerHTML=_jnyDeclDegOptsHtml(stu,st.belt,st.deg|0);
+    if(sel&&stu){sel.innerHTML=_jnyDeclDegOptsHtml(stu,st.belt,st.deg|0);_fxSync(sel);}
   }
   _jnyDeclSync();
 }
@@ -8891,7 +8951,7 @@ function rClass(){
     return h*60+m;
   })();
   _maybePromoToast();
-  return `${rDayStrip()}${_rBirthdayGreeting()}${isStaffOrOwner()?_rStaffSummary(sd):''}<div style="height:10px"></div><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px"><div class="slbl" style="margin-bottom:0">${isT?'Today':fd(sd)}</div>${isStaffOrOwner()?`<div style="display:flex;align-items:center;gap:14px"><span style="position:relative;display:inline-flex;align-items:center"><input type="date" id="cls-datejump" value="${sk}" max="${dk(TODAY)}" onclick="_clsDateJumpOpen(this)" onchange="_jumpToDate(this.value)" aria-label="Jump to date" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;border:none;padding:0;margin:0;cursor:pointer;z-index:2"/><span style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase;pointer-events:none"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-1px"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/></svg>${isT?'<span style="margin-left:4px">Jump to date</span>':''}</span></span>${!isT?`<button onclick="_backToToday()" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">‹ Today</button>`:''}${_dayReady?`<button onclick="openOneoff('${sk}')" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">+ Extra class</button>${closed?`<button onclick="askReopenDay('${sk}')" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">Reopen day</button>`:`<button onclick="openCloseDay('${sk}')" style="background:none;border:none;color:var(--text3);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">Close this day</button>`}`:''}</div>`:''}</div>
+  return `${rDayStrip()}${_rBirthdayGreeting()}${isStaffOrOwner()?_rStaffSummary(sd):''}<div style="height:10px"></div><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px"><div class="slbl" style="margin-bottom:0">${isT?'Today':fd(sd)}</div>${isStaffOrOwner()?`<div style="display:flex;align-items:center;gap:14px"><span style="position:relative;display:inline-flex;align-items:center"><input type="date" id="cls-datejump" value="${sk}" max="${dk(TODAY)}" onchange="_jumpToDate(this.value)" aria-label="Jump to date" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;border:none;padding:0;margin:0;cursor:pointer;z-index:2"/><span style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase;pointer-events:none"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-1px"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/></svg>${isT?'<span style="margin-left:4px">Jump to date</span>':''}</span></span>${!isT?`<button onclick="_backToToday()" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">‹ Today</button>`:''}${_dayReady?`<button onclick="openOneoff('${sk}')" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">+ Extra class</button>${closed?`<button onclick="askReopenDay('${sk}')" style="background:none;border:none;color:var(--blue);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">Reopen day</button>`:`<button onclick="openCloseDay('${sk}')" style="background:none;border:none;color:var(--text3);font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.4px;cursor:pointer;padding:4px 0;text-transform:uppercase">Close this day</button>`}`:''}</div>`:''}</div>
   ${closed?`<div style="background:var(--amber-bg);border:1px solid var(--amber-border);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:12px;margin-bottom:4px"><div style="font-size:26px">🏖️</div><div><div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:16px;color:var(--amber-text)">${escHtml(closed.reason||'Academy closed')}</div><div style="font-size:12px;color:var(--amber-text);opacity:.8;margin-top:3px">Regular classes cancelled</div></div></div>`:''}
   ${cls.length>0?'<div class="agenda">'+cls.map(c=>{
     const t=CT.find(x=>x.id===c.type)||CT[0];
@@ -9782,9 +9842,9 @@ function rCycleSetupModal(){
 <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px;padding-right:40px">${title}</div>
 <div style="font-size:13px;color:var(--text3);margin-bottom:16px;line-height:1.4">${caption}</div>
 <div style="${lblStyle}">${weekLabel}</div>
-${_selWrap(`<select id="cyc-week" class="einput" ${dis} style="${selStyle}">${weekOpts}</select>`,'selwrap-block','margin-bottom:14px')}
+${_selWrap(`<select id="cyc-week" class="einput" ${dis} aria-label="${escAttr(weekLabel)}" style="${selStyle}">${weekOpts}</select>`,'selwrap-block','margin-bottom:14px')}
 <div style="${lblStyle}">Cycle length</div>
-${_selWrap(`<select id="cyc-len" class="einput" ${dis} style="${selStyle}">${lenSel}</select>`,'selwrap-block','margin-bottom:14px')}
+${_selWrap(`<select id="cyc-len" class="einput" ${dis} aria-label="Cycle length" style="${selStyle}">${lenSel}</select>`,'selwrap-block','margin-bottom:14px')}
 <div style="display:flex;gap:10px;margin-top:6px">
 <button class="bsm" style="flex:1;padding:12px;border-radius:10px;font-size:14px" onclick="closeCycleSetup()" ${dis}>Cancel</button>
 <button class="bblue" style="flex:1;padding:12px;opacity:${st.busy?'.6':'1'}" onclick="saveCycleSetup()" ${dis}>${st.busy?'Saving…':primaryLabel}</button>
@@ -9815,7 +9875,7 @@ function rBugReportModal(){
 <button onclick="closeBugReport()" aria-label="Close" ${st.busy?'disabled':''} style="position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;background:var(--input-bg);border:1px solid var(--border);color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;z-index:1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
 <div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px;padding-right:40px">Send feedback</div>
 <div style="font-size:13px;color:var(--text3);margin-bottom:14px;line-height:1.4">Tell us what's working, what isn't, or what you'd like to see.</div>
-${_selWrap(`<select class="einput" onchange="_onBugReportType(this)" style="width:100%;background:var(--card);padding:11px 38px 11px 14px;border:1px solid var(--border);border-radius:10px;font-size:14px;color:var(--text)">
+${_selWrap(`<select class="einput" onchange="_onBugReportType(this)" aria-label="Type" style="width:100%;background:var(--card);padding:11px 38px 11px 14px;border:1px solid var(--border);border-radius:10px;font-size:14px;color:var(--text)">
 <option value="" ${!st.type?'selected':''}>Type (optional)</option>
 ${typeOpt('bug','Bug')}
 ${typeOpt('suggestion','Suggestion')}
@@ -12049,13 +12109,13 @@ function rCommunityPeople(){
         :'<button class="disabled" aria-disabled="true">Kids</button>')
     +'</div>'
     +(segment==='adult'
-      ?_selWrap('<select class="mfilt-sel" onchange="setMembersType(this.value)">'
+      ?_selWrap('<select class="mfilt-sel" onchange="setMembersType(this.value)" aria-label="Role">'
         +_selOpt('all','All roles',typeFilter)
         +_selOpt('students','Students',typeFilter)
         +_selOpt('instructors','Instructors',typeFilter)
       +'</select>','mfilt-wrap')
       :'')
-    +_selWrap('<select class="mfilt-sel" onchange="setMembersBelt(this.value)">'
+    +_selWrap('<select class="mfilt-sel" onchange="setMembersBelt(this.value)" aria-label="Belt">'
       +_selOpt('all','All belts',beltFilter)
       +validBelts.map(b=>_selOpt(b,b.charAt(0).toUpperCase()+b.slice(1),beltFilter)).join('')
     +'</select>','mfilt-wrap')
@@ -15054,7 +15114,7 @@ function setCdTab(t){if(!S.cd)return;S.cd.tab=t==='card'?'card':'signups';render
 function _cdSetQ(v){if(!S.cd)return;S.cd.q=String(v||'');_cdPaint('cd-su-list',_cdSignupsList);}
 function _cdShowAllIn(){if(!S.cd)return;S.cd.inAll=true;render();}
 // Re-paint one container in place (keeps focus in the search box above it).
-function _cdPaint(id,fn){const el=document.getElementById(id);if(el){el.innerHTML=fn();_syncEmptyDates();}}   // + the date/time row labels render() applies
+function _cdPaint(id,fn){const el=document.getElementById(id);if(el){el.innerHTML=fn();_syncEmptyDates();_fxEnhance(el);}}   // + the date/time row labels render() applies
 
 function rCdPage(){
   const cd=S.cd;if(!cd)return '';
@@ -15695,8 +15755,8 @@ function rEEdit(){
   const cdRows='<div class="erow ev-cdrow" id="ev-gyms-row" role="button" tabindex="0" onclick="openEvGyms()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openEvGyms();}" style="cursor:pointer;'+cdShow+'"><div class="elbl">Gyms</div>'
       +'<div style="flex:1;display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:14px;color:var(--text);min-height:28px;text-align:right">'+gymVal
       +'<span style="color:var(--text3);display:inline-flex;flex-shrink:0"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></div></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'" aria-label="Sign ups close" style="'+_dIn+'"/></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'" aria-label="Pull outs close" style="'+_dIn+'"/></div>';
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'"'+_evCapAttrs(v.date)+' aria-label="Sign ups close" style="'+_dIn+'"/></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'"'+_evCapAttrs(v.date)+' aria-label="Pull outs close" style="'+_dIn+'"/></div>';
   const cdNote='<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Members can sign up until Sign ups close. Pull outs after Pull outs close are marked late.</div>';
   // Batch events-form-polish — Date is now a native calendar picker
   // (type=date), prefilled from the ISO column (events.date, NOT NULL).
@@ -15711,7 +15771,7 @@ function rEEdit(){
   return '<div class="cov cov-page"><div class="csheet"><div class="cpg-head"><div class="cpg-title">'+(isNew?'Add event':'Edit event')+'</div><button class="cpg-x" onclick="closeEEdit()" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
     +'<div class="cpg-body"><div class="ef">'
     +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(v.title)+'" placeholder="Event name"/></div>'
-    +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
+    +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" oninput="_evDateSync()" onchange="_evDateSync()" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
     +typeRow+cdRows
     +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
     +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="https://... (optional)"/></div>'
@@ -17426,7 +17486,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -17799,26 +17859,23 @@ function hideSplash(){
   setTimeout(()=>{s.remove();document.body.classList.add('mybjj-splash-gone');},450);
 }
 
-// --- Empty-date affordance + whole-row picker (global, no per-field edits) ---
-// Every date field shares the .erow / input[type=date] structure. Rather than
-// editing all 9 call sites, we detect empty date inputs after each render and
-// flag their row so CSS can show "Add date", and delegate a single click
-// handler so tapping anywhere on the row opens the native picker.
+// --- Empty-value affordance + whole-row picker for TIME and MONTH inputs ---
+// (Date inputs are drawn by the app's own picker, see the fx block below.)
+// We detect empty time/month inputs after each render and flag their row so
+// CSS can show "Add time" / "Add month", and the transparent input over the
+// row opens the native picker on a tap.
 function _syncEmptyDates(){
-  const inputs=document.querySelectorAll('input[type="date"],input[type="month"],input[type="time"]');
+  const inputs=document.querySelectorAll('input[type="month"],input[type="time"]');
   for(let i=0;i<inputs.length;i++){
     const el=inputs[i];const row=el.closest&&el.closest('.erow');
     if(!row)continue;
     _applyDateLabel(row,el);
   }
 }
-// Writes the row's visible date text into data-datelabel (painted by ::after,
-// since the real input is transparent). Empty → "Add date" + the muted
-// [data-emptydate] flag. Filled → the value formatted the way the native
-// input shows it on screen: browser-locale short date via toLocaleDateString
-// (parsed at LOCAL midnight so the day never shifts across time zones).
-// Time inputs (iOS renders an empty one blank too) → "Add time", or the
-// "HH:MM" value through fmtT12, the same formatter the class cards use.
+// Writes the row's visible time/month text into data-datelabel (painted by
+// ::after, since the real input is transparent). Empty → "Add time" /
+// "Add month" + the muted [data-emptydate] flag. Filled → time through fmtT12
+// (the class cards' formatter), month as a locale short month + year.
 function _applyDateLabel(row,el){
   const v=el.value;
   const isMonth=el.type==='month';   // type="month" value is "YYYY-MM"
@@ -17833,18 +17890,370 @@ function _applyDateLabel(row,el){
       // which is Invalid Date. Locale-appropriate short month, e.g. "Sep 2024".
       const m=/^(\d{4})-(\d{2})$/.exec(v);
       if(m){const d=new Date(Number(m[1]),Number(m[2])-1,1);lbl=isNaN(d.getTime())?v:d.toLocaleDateString(undefined,{month:'short',year:'numeric'});}
-    }else{
-      const d=new Date(v+'T00:00:00');   // date: parse at LOCAL midnight (day never shifts)
-      // 193: data-datefmt="dow" on the input -> "Mon 30 Nov" (weekday always shown)
-      lbl=isNaN(d.getTime())?v:(el.dataset&&el.dataset.datefmt==='dow')?_dowDM(v):d.toLocaleDateString();
     }
     row.setAttribute('data-datelabel',lbl);
   }else{
     row.setAttribute('data-emptydate','');
-    // "Add month" reads clearer on a month picker; keep "Add date" for date rows.
-    // data-emptylabel on the input overrides the empty text for that one field
-    // (the backfill Promote date reads "Pick a date").
-    row.setAttribute('data-datelabel',(el.dataset&&el.dataset.emptylabel)||(isTime?'Add time':isMonth?'Add month':'Add date'));
+    // data-emptylabel on the input overrides the empty text for that one field.
+    row.setAttribute('data-datelabel',(el.dataset&&el.dataset.emptylabel)||(isTime?'Add time':'Add month'));
+  }
+}
+// ===== fx: the app's own dropdown and date picker =====
+// ONE look for every <select> and <input type="date"> on iPhone and desktop
+// (mock docs/mocks/event-form-datepicker.html: p1 rows, p2/d1 calendar,
+// p5/p6/d3 list). Progressive enhancement, so no call site is rewritten:
+//  - the native control STAYS as the source of truth (value, id, inline
+//    onchange/oninput, disabled, required, min/max) and is hidden (.fx-nat);
+//  - _fxEnhance() puts a <button class="fx-trig"> right after each one, with
+//    the native's class and inline style, so it sits exactly where the field sat;
+//  - choosing sets native.value and dispatches bubbling input + change, so every
+//    inline handler runs exactly as before;
+//  - a programmatic .value / .selectedIndex / .valueAsDate set on an enhanced
+//    control repaints its trigger by itself (_fxHook), and a MutationObserver on
+//    <body> enhances controls that any partial repaint injects and resyncs a
+//    select whose options or disabled state change;
+//  - one picker at a time, in #fx-layer on <body> (outside #app): render()
+//    closes it first. Phone (<900px): the app's centred dialog. Desktop: a
+//    popover under the trigger.
+// type="time" / type="month" stay native here (next batch).
+const _FX_MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const _FX_MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const _FX_DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const _FX_CHEV='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+const _FX_CAL='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/><line x1="8" y1="2.5" x2="8" y2="6.5"/><line x1="16" y1="2.5" x2="16" y2="6.5"/></svg>';
+const _FX_TICK='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><polyline points="20 6 9 17 4 12"/></svg>';
+const _FX_SRCH='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>';
+const _FX_ARR=d=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="'+(d<0?'15 18 9 12 15 6':'9 18 15 12 9 6')+'"/></svg>';
+let _fx=null,_fxLayer=null,_fxObs=null,_fxBound=false,_fxW=0;
+function _fxDesk(){return (window.innerWidth||0)>=900;}
+function _fxToday(){try{return dk(TODAY);}catch(_){return dk(new Date());}}
+function _fxP(v){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||''));return m?{y:+m[1],m:+m[2]-1,d:+m[3]}:null;}
+function _fxK(y,m,d){const x=new Date(y,m,d);return dk(x);}
+// "Sat 13 Dec 2026"
+function _fxDateTxt(v){const p=_fxP(v);if(!p)return String(v||'');const d=new Date(p.y,p.m,p.d);return _FX_DOW[d.getDay()]+' '+p.d+' '+_FX_MS[p.m]+' '+p.y;}
+// The field's name: the row's .elbl text, else aria-label, else title.
+function _fxLabel(el){
+  const row=el.closest&&el.closest('.erow');const l=row&&row.querySelector('.elbl');
+  const tx=l?String(l.textContent||'').trim():'';
+  return tx||el.getAttribute('aria-label')||el.getAttribute('title')||'';
+}
+function _fxEnhance(root){
+  _fxBind();
+  const r=(root&&root.querySelectorAll)?root:document;
+  const els=r.querySelectorAll('select:not([data-fx]),input[type="date"]:not([data-fx])');
+  for(let i=0;i<els.length;i++)_fxWire(els[i]);
+}
+function _fxWire(el){
+  el.setAttribute('data-fx','');
+  const isD=el.tagName!=='SELECT';
+  let al='l';
+  try{
+    const cs=getComputedStyle(el);
+    const ta=(cs.textAlignLast&&cs.textAlignLast!=='auto')?cs.textAlignLast:cs.textAlign;
+    const rtl=cs.direction==='rtl';
+    al=(ta==='right'||ta==='-webkit-right'||(ta==='end'&&!rtl)||(ta==='start'&&rtl))?'r':(ta==='center'||ta==='-webkit-center')?'c':'l';
+  }catch(_){}
+  const t=document.createElement('button');
+  t.type='button';
+  t.className=((el.getAttribute('class')||'')+' fx-trig fx-'+al).trim();
+  const st=el.getAttribute('style');if(st)t.setAttribute('style',st);
+  t.style.direction='ltr';t.style.unicodeBidi='normal';   // date rows carried direction:rtl for the native value
+  t.setAttribute('role','combobox');
+  t.setAttribute('aria-haspopup',isD?'dialog':'listbox');
+  t.setAttribute('aria-expanded','false');
+  const lbl=_fxLabel(el);if(lbl)t.setAttribute('aria-label',lbl);
+  // No second chevron where the markup already draws one: a _selWrap box (.selchev)
+  // or a select followed by its own <svg> (the header unit switcher).
+  const nx=el.nextElementSibling,par=el.parentNode;
+  t._fxNoIcon=!isD&&(!!(par&&par.classList&&par.classList.contains('selwrap'))||!!(nx&&String(nx.tagName).toLowerCase()==='svg'));
+  t._fxEl=el;el._fxTrig=t;
+  t.addEventListener('click',_fxTrigClick);
+  el.classList.add('fx-nat');el.tabIndex=-1;el.setAttribute('aria-hidden','true');
+  el.after(t);
+  _fxHook(el);
+  _fxSync(el);
+}
+function _fxTrigClick(e){e.preventDefault();e.stopPropagation();_fxOpen(this._fxEl);}
+// A programmatic set on the native repaints the trigger (no call site has to remember).
+function _fxHook(el){
+  const P=el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+  ['value','selectedIndex','valueAsDate'].forEach(k=>{
+    const d=Object.getOwnPropertyDescriptor(P,k);if(!d||!d.set||!d.get)return;
+    try{Object.defineProperty(el,k,{configurable:true,get(){return d.get.call(this);},set(v){d.set.call(this,v);_fxSync(this);}});}catch(_){}
+  });
+}
+// Repaints the trigger from the native: selected option text (muted when it is a
+// placeholder: value '' or disabled), or the date written out / "Add date".
+function _fxSync(el){
+  const t=el&&el._fxTrig;if(!t)return;
+  const dis=!!el.disabled;if(t.disabled!==dis)t.disabled=dis;
+  let tx,mute,ic;
+  if(el.tagName==='SELECT'){
+    const o=el.selectedIndex>=0?el.options[el.selectedIndex]:null;
+    tx=o?o.text:'';mute=!o||o.value===''||o.disabled;
+    ic=t._fxNoIcon?'':'<span class="fx-ic">'+_FX_CHEV+'</span>';
+  }else{
+    const v=el.value;tx=v?_fxDateTxt(v):((el.dataset&&el.dataset.emptylabel)||'Add date');mute=!v;
+    ic='<span class="fx-ic">'+_FX_CAL+'</span>';
+  }
+  const h='<span class="fx-in"><span class="fx-tv'+(mute?' fx-mute':'')+'">'+escHtml(tx)+'</span>'+ic+'</span>';
+  if(t._fxH!==h){t._fxH=h;t.innerHTML=h;}
+}
+function _fxLayerEl(){
+  if(!_fxLayer||!_fxLayer.isConnected){
+    _fxLayer=document.createElement('div');_fxLayer.id='fx-layer';
+    _fxLayer.addEventListener('click',e=>{e.stopPropagation();_fxClick(e);});
+    _fxLayer.addEventListener('input',e=>{
+      if(!_fx||!e.target.classList.contains('fx-q'))return;
+      _fx.q=String(e.target.value||'');_fx.act=-1;_fxPaintList();
+    });
+    document.body.appendChild(_fxLayer);
+  }
+  return _fxLayer;
+}
+function _fxBind(){
+  if(_fxBound)return;_fxBound=true;
+  _fxW=window.innerWidth||0;
+  window.addEventListener('keydown',_fxKeys,true);
+  document.addEventListener('pointerdown',e=>{
+    if(!_fx||!_fxDesk())return;
+    if(!(e.target instanceof Node))return;
+    if(_fxLayer&&_fxLayer.contains(e.target))return;
+    if(_fx.trig&&_fx.trig.contains(e.target))return;
+    _fxClose();
+  },true);
+  // Width changes only: an Android keyboard opening for the search box resizes the height.
+  window.addEventListener('resize',()=>{const w=window.innerWidth||0;if(w!==_fxW){_fxW=w;_fxClose();}else _fxPlace();},{passive:true});
+  document.addEventListener('scroll',e=>{if(_fx&&!(_fxLayer&&e.target instanceof Node&&_fxLayer.contains(e.target)))_fxPlace();},{capture:true,passive:true});
+  try{
+    _fxObs=new MutationObserver(ms=>{
+      let scan=false;
+      for(let i=0;i<ms.length;i++){
+        const m=ms[i],t=m.target;
+        if(_fxLayer&&(t===_fxLayer||_fxLayer.contains(t)))continue;
+        if(t.classList&&t.classList.contains('fx-trig'))continue;
+        if(t.closest&&t.closest('.fx-trig'))continue;
+        const sel=(t.tagName==='SELECT')?t:(t.closest?t.closest('select'):null);
+        if(sel&&sel._fxTrig){_fxSync(sel);continue;}
+        if(t._fxTrig){_fxSync(t);continue;}
+        if(m.type==='childList'&&m.addedNodes.length)scan=true;
+      }
+      if(scan)_fxEnhance(document);
+      if(_fx&&!_fx.el.isConnected)_fxClose();
+    });
+    _fxObs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','selected','data-emptylabel']});
+  }catch(_){}
+}
+function _fxOpen(el){
+  if(!el||!el.isConnected||el.disabled)return;
+  if(_fx&&_fx.el===el){_fxClose();return;}
+  _fxClose();
+  const st={el,trig:el._fxTrig||null,kind:el.tagName==='SELECT'?'list':'cal',q:'',act:-1,kb:false};
+  if(st.kind==='cal'){
+    let base=_fxP(el.value)?el.value:_fxToday();
+    if(!_fxP(el.value)){if(el.min&&base<el.min)base=el.min;if(el.max&&base>el.max)base=el.max;}
+    const p=_fxP(base)||_fxP(_fxToday());
+    st.y=p.y;st.m=p.m;st.fk=_fxK(p.y,p.m,p.d);st.view='days';
+  }else st.act=el.selectedIndex;
+  _fx=st;
+  if(st.trig)st.trig.setAttribute('aria-expanded','true');
+  _fxBind();
+  _fxPaint();
+  if(st.kind==='list'){
+    const L=_fxLayer;const on=L&&L.querySelector('.fx-opt.on');const box=L&&L.querySelector('.fx-list');
+    if(on&&box&&box.scrollHeight>box.clientHeight)box.scrollTop=Math.max(0,on.offsetTop-box.clientHeight/2+on.offsetHeight/2);
+    const q=L&&L.querySelector('.fx-q');if(q&&_fxDesk())try{q.focus({preventScroll:true});}catch(_){}
+  }
+}
+// Opens the picker for a native control from code (replaces focus()/showPicker()).
+function _fxOpenFor(el){if(!el)return;const t=el._fxTrig;if(t){try{t.scrollIntoView({block:'center'});}catch(_){}_fxOpen(el);}else{try{el.focus();}catch(_){}}}
+function _fxClose(){
+  if(!_fx)return;
+  const t=_fx.trig;_fx=null;
+  if(t)t.setAttribute('aria-expanded','false');
+  if(_fxLayer)_fxLayer.innerHTML='';
+}
+function _fxFire(el){el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
+function _fxRefocus(t){if(t&&t.isConnected)try{t.focus({preventScroll:true});}catch(_){}}
+function _fxPickIdx(i){
+  if(!_fx)return;const el=_fx.el,t=_fx.kb?_fx.trig:null;_fxClose();
+  if(!el.isConnected)return;
+  const o=el.options[i];if(!o||o.disabled||(o.parentNode&&o.parentNode.disabled))return;
+  if(el.selectedIndex!==i){el.selectedIndex=i;_fxFire(el);}
+  _fxRefocus(t);
+}
+function _fxPickDate(v){
+  if(!_fx)return;const el=_fx.el,t=_fx.kb?_fx.trig:null;_fxClose();
+  if(!el.isConnected)return;
+  if(el.value!==v){el.value=v;_fxFire(el);}
+  _fxRefocus(t);
+}
+function _fxOk(k){const el=_fx&&_fx.el;if(!el||!k)return false;return !(el.min&&k<el.min)&&!(el.max&&k>el.max);}
+function _fxTitle(){const el=_fx.el;return _fxLabel(el)||(_fx.kind==='cal'?'Pick a date':'Choose');}
+function _fxPaint(){
+  if(!_fx)return;
+  const L=_fxLayerEl(),desk=_fxDesk(),cal=_fx.kind==='cal';
+  const body=cal?_fxCalHtml():_fxListWrap(desk);
+  const name=escAttr(_fxTitle());
+  if(desk){
+    let w=320;
+    if(!cal){const r=_fx.trig?_fx.trig.getBoundingClientRect():{width:0};w=Math.round(Math.max(240,Math.min(360,r.width||0)));}
+    L.innerHTML='<div class="fx-pop fx-float" role="dialog" aria-label="'+name+'" style="width:'+w+'px;padding:'+(cal?16:6)+'px">'+body+'</div>';
+    _fxPlace();
+  }else{
+    const hint=cal?(_fx.el.getAttribute('data-fx-hint')||''):'';
+    L.innerHTML='<div class="cov cov-center cov-w380 fx-back" style="align-items:center">'
+      +'<div class="csheet fx-pop" role="dialog" aria-label="'+name+'" style="border-radius:16px;max-width:360px;width:calc(100% - 32px);margin:0 16px;padding:20px;max-height:calc(100% - 32px);overflow-y:auto">'
+      +'<div class="fx-ttl'+(hint?' fx-has-hint':'')+'">'+escHtml(_fxTitle())+'</div>'
+      +(hint?'<div class="fx-hint">'+escHtml(hint)+'</div>':'')
+      +body+'</div></div>';
+  }
+  if(cal&&_fx.view==='years'){
+    const g=L.querySelector('.fx-yrs'),b=g&&(g.querySelector('button.on')||g.querySelector('button.td'));
+    if(g&&b)g.scrollTop=Math.max(0,b.offsetTop-g.clientHeight/2+b.offsetHeight/2);
+  }
+}
+// Desktop popover: right aligned to the trigger, under it; flips above when there
+// is no room below; always kept inside the viewport.
+function _fxPlace(){
+  if(!_fx||!_fxDesk()||!_fxLayer)return;
+  const p=_fxLayer.querySelector('.fx-float');if(!p||!_fx.trig)return;
+  const r=_fx.trig.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight,M=8,G=6;
+  const w=p.offsetWidth,h=p.offsetHeight;
+  let left=Math.max(M,Math.min(r.right-w,vw-w-M));
+  let top=r.bottom+G;
+  if(top+h>vh-M){top=(r.top-G-h>=M)?r.top-G-h:Math.max(M,vh-M-h);}
+  p.style.left=Math.round(left)+'px';p.style.top=Math.round(top)+'px';
+}
+// ---- list ----
+function _fxOptCount(){const o=_fx.el.options;let n=0;for(let i=0;i<o.length;i++)if(!o[i].hidden)n++;return n;}
+function _fxListWrap(desk){
+  const long=_fxOptCount()>10;
+  return (long?'<div class="fx-search">'+_FX_SRCH+'<input class="fx-q" type="text" placeholder="Search" aria-label="Search" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+escAttr(_fx.q)+'"/></div>':'')
+    +'<div class="'+(desk?'':'card ')+'fx-list'+(long?' fx-long':'')+'" role="listbox">'+_fxRows()+'</div>';
+}
+function _fxPaintList(){const b=_fxLayer&&_fxLayer.querySelector('.fx-list');if(b)b.innerHTML=_fxRows();}
+// Visible options in order (search applied), as option indexes.
+function _fxVis(){
+  const o=_fx.el.options,q=_fx.q.trim().toLowerCase(),out=[];
+  for(let i=0;i<o.length;i++){if(o[i].hidden)continue;if(q&&String(o[i].text).toLowerCase().indexOf(q)<0)continue;out.push(i);}
+  return out;
+}
+function _fxRows(){
+  const el=_fx.el,o=el.options,vis=_fxVis();
+  if(!vis.length)return '<div class="fx-none">No matches</div>';
+  let h='',n=0,lastG=null;
+  vis.forEach(i=>{
+    const op=o[i],g=(op.parentNode&&op.parentNode.tagName==='OPTGROUP')?op.parentNode:null;
+    if(g&&g!==lastG){h+='<div class="fx-grp'+(n?' bt':'')+'">'+escHtml(g.label||'')+'</div>';n=0;}
+    else if(!g&&lastG){n=1;}
+    lastG=g;
+    const sel=i===el.selectedIndex,dis=op.disabled||!!(g&&g.disabled),act=_fx.kb&&i===_fx.act;
+    h+='<div class="fx-opt'+(n?' bt':'')+(sel?' on':'')+(dis?' dis':'')+(act?' act':'')+'" role="option" aria-selected="'+(sel?'true':'false')+'"'
+      +(dis?' aria-disabled="true"':' data-fx-act="opt" data-i="'+i+'"')+'><span class="fx-ot">'+escHtml(op.text)+'</span>'+(sel?_FX_TICK:'')+'</div>';
+    n++;
+  });
+  return h;
+}
+// ---- calendar ----
+function _fxCalHtml(){
+  const el=_fx.el,v=_fx.view,today=_fxToday(),ty=+today.slice(0,4),tm=+today.slice(5,7)-1;
+  const min=el.min||'',max=el.max||'';
+  const foot=(_fx.view==='days')?('<div class="fx-foot"><button type="button" data-fx-act="today"'+(_fxOk(today)?'':' disabled')+'>Today</button>'
+    +(el.required?'':'<button type="button" class="fx-clr" data-fx-act="clear">Clear</button>')+'</div>'):'';
+  if(v==='years'){
+    const lo=Math.min(min?+min.slice(0,4):ty-100,_fx.y),hi=Math.max(max?+max.slice(0,4):ty+10,_fx.y);
+    const vy=_fxP(el.value)?+el.value.slice(0,4):null;
+    let g='';
+    for(let y=lo;y<=hi;y++){
+      const ok=!(min&&y<+min.slice(0,4))&&!(max&&y>+max.slice(0,4));
+      g+='<button type="button" data-fx-act="year" data-y="'+y+'" class="'+(y===_fx.y?'on':(y===ty?'td':''))+'"'+(ok?'':' disabled')+(y===vy?' aria-current="true"':'')+'>'+y+'</button>';
+    }
+    return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="Back to days">'+_fx.y+'<span class="fx-ic">'+_FX_CHEV+'</span></button></div>'
+      +'<div class="fx-ym fx-yrs">'+g+'</div>';
+  }
+  if(v==='months'){
+    let g='';
+    const vp=_fxP(el.value);
+    for(let m=0;m<12;m++){
+      const first=_fxK(_fx.y,m,1),last=_fxK(_fx.y,m+1,0);
+      const ok=!(min&&last<min)&&!(max&&first>max);
+      const on=vp&&vp.y===_fx.y&&vp.m===m;
+      g+='<button type="button" data-fx-act="month" data-m="'+m+'" class="'+(on?'on':((_fx.y===ty&&m===tm)?'td':''))+'"'+(ok?'':' disabled')+'>'+_FX_MS[m]+'</button>';
+    }
+    const pd=min&&_fxK(_fx.y-1,11,31)<min,nd=max&&_fxK(_fx.y+1,0,1)>max;
+    return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="Pick a year">'+_fx.y+'<span class="fx-ic">'+_FX_CHEV+'</span></button>'
+      +'<div class="fx-navs"><button type="button" class="fx-nav" data-fx-act="prev" aria-label="Previous year"'+(pd?' disabled':'')+'>'+_FX_ARR(-1)+'</button><button type="button" class="fx-nav" data-fx-act="next" aria-label="Next year"'+(nd?' disabled':'')+'>'+_FX_ARR(1)+'</button></div></div>'
+      +'<div class="fx-ym fx-mos">'+g+'</div>';
+  }
+  const y=_fx.y,m=_fx.m,val=el.value,mark=el.getAttribute('data-fx-mark')||'';
+  const off=(new Date(y,m,1).getDay()+6)%7,dim=new Date(y,m+1,0).getDate(),rows=Math.ceil((off+dim)/7);
+  let g='';
+  for(let i=0;i<rows*7;i++){
+    const dt=new Date(y,m,1-off+i),k=dk(dt),inM=dt.getMonth()===m;
+    const ok=inM&&_fxOk(k),on=inM&&k===val,td=inM&&k===today,kf=_fx.kb&&inM&&k===_fx.fk;
+    g+='<div class="fx-d"><button type="button"'+(ok?' data-fx-act="day" data-k="'+k+'"':' disabled')+' class="'+[on?'on':'',(!on&&td)?'td':'',kf?'kf':''].join(' ').trim()+'"'
+      +' aria-label="'+_fxDateTxt(k)+'"'+(on?' aria-pressed="true"':'')+'>'+dt.getDate()+(inM&&mark===k?'<span class="fx-dot"></span>':'')+'</button></div>';
+  }
+  const pd=min&&_fxK(y,m,0)<min,nd=max&&_fxK(y,m+1,1)>max;
+  return '<div class="fx-cal-h"><button type="button" class="fx-cal-t" data-fx-act="title" aria-label="Pick a month and year">'+_FX_MON[m]+' '+y+'<span class="fx-ic">'+_FX_CHEV+'</span></button>'
+    +'<div class="fx-navs"><button type="button" class="fx-nav" data-fx-act="prev" aria-label="Previous month"'+(pd?' disabled':'')+'>'+_FX_ARR(-1)+'</button><button type="button" class="fx-nav" data-fx-act="next" aria-label="Next month"'+(nd?' disabled':'')+'>'+_FX_ARR(1)+'</button></div></div>'
+    +'<div class="fx-wk">'+['M','T','W','T','F','S','S'].map(d=>'<div>'+d+'</div>').join('')+'</div>'
+    +'<div class="fx-days">'+g+'</div>'+foot;
+}
+function _fxClick(e){
+  if(!_fx)return;
+  const a=e.target.closest&&e.target.closest('[data-fx-act]');
+  if(!a){if(e.target.classList&&e.target.classList.contains('fx-back'))_fxClose();return;}
+  if(a.disabled)return;
+  const k=a.getAttribute('data-fx-act');
+  if(k==='opt'){_fxPickIdx(+a.getAttribute('data-i'));return;}
+  if(k==='day'){_fxPickDate(a.getAttribute('data-k'));return;}
+  if(k==='today'){_fxPickDate(_fxToday());return;}
+  if(k==='clear'){_fxPickDate('');return;}
+  if(k==='prev'||k==='next'){
+    const d=k==='prev'?-1:1;
+    if(_fx.view==='months')_fx.y+=d;
+    else{const n=new Date(_fx.y,_fx.m+d,1);_fx.y=n.getFullYear();_fx.m=n.getMonth();}
+  }else if(k==='title')_fx.view=(_fx.view==='days'||_fx.view==='months')?'years':'days';
+  else if(k==='year'){_fx.y=+a.getAttribute('data-y');_fx.view='months';}
+  else if(k==='month'){_fx.m=+a.getAttribute('data-m');_fx.view='days';}
+  _fx.kb=false;
+  _fxPaint();
+}
+// Esc closes; arrows move; Enter picks. Capture phase, so a sheet's own Esc
+// handler underneath does not also fire.
+function _fxKeys(e){
+  if(!_fx)return;
+  const k=e.key;
+  if(k==='Escape'){e.preventDefault();e.stopPropagation();const t=_fx.trig;_fxClose();_fxRefocus(t);return;}
+  const inLayer=!!(_fxLayer&&e.target instanceof Node&&_fxLayer.contains(e.target));
+  if(k==='Enter'&&inLayer&&e.target.tagName==='BUTTON')return;   // a focused Today/Clear/nav button does its own thing
+  if(_fx.kind==='list'){
+    if(k==='ArrowDown'||k==='ArrowUp'){
+      e.preventDefault();e.stopPropagation();
+      const o=_fx.el.options,vis=_fxVis().filter(i=>!o[i].disabled);if(!vis.length)return;
+      let p=vis.indexOf(_fx.act);
+      p=p<0?(k==='ArrowDown'?0:vis.length-1):Math.max(0,Math.min(vis.length-1,p+(k==='ArrowDown'?1:-1)));
+      _fx.act=vis[p];_fx.kb=true;_fxPaintList();
+      const r=_fxLayer.querySelector('.fx-opt.act'),b=_fxLayer.querySelector('.fx-list');
+      if(r&&b){if(r.offsetTop<b.scrollTop)b.scrollTop=r.offsetTop;else if(r.offsetTop+r.offsetHeight>b.scrollTop+b.clientHeight)b.scrollTop=r.offsetTop+r.offsetHeight-b.clientHeight;}
+    }else if(k==='Enter'){
+      e.preventDefault();e.stopPropagation();
+      if(_fx.kb&&_fx.act>=0)_fxPickIdx(_fx.act);
+      else{const v=_fxVis().filter(i=>!_fx.el.options[i].disabled);if(_fx.q&&v.length===1)_fxPickIdx(v[0]);}
+    }
+    return;
+  }
+  if(_fx.view!=='days')return;
+  const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[k];
+  if(step){
+    e.preventDefault();e.stopPropagation();
+    const p=_fxP(_fx.fk)||_fxP(_fxToday());const n=new Date(p.y,p.m,p.d+step);
+    _fx.fk=dk(n);_fx.y=n.getFullYear();_fx.m=n.getMonth();_fx.kb=true;_fxPaint();
+  }else if(k==='Enter'){
+    e.preventDefault();e.stopPropagation();
+    if(_fxOk(_fx.fk))_fxPickDate(_fx.fk);
   }
 }
 let _dateAffordanceBound=false;
@@ -17855,11 +18264,11 @@ function _initDateAffordance(){
   // so ::after reflects it immediately (not every date input re-renders). The
   // row tap itself is handled purely in CSS now (transparent full-row input),
   // so there is no click listener — showPicker() is unreliable on iOS.
-  const upd=e=>{const el=e.target;if(el&&el.matches&&el.matches('input[type="date"],input[type="month"],input[type="time"]')){const row=el.closest('.erow');if(row)_applyDateLabel(row,el);}};
+  const upd=e=>{const el=e.target;if(el&&el.matches&&el.matches('input[type="month"],input[type="time"]')){const row=el.closest('.erow');if(row)_applyDateLabel(row,el);}};
   document.addEventListener('input',upd,true);
   document.addEventListener('change',upd,true);
   // Desktop-only click→showPicker. On web, clicking the body of an opacity:0
-  // date/month input does NOT open the native picker (only the now-transparent
+  // time/month input does NOT open the native picker (only the now-transparent
   // calendar icon would), so the row is effectively un-openable. We restore it
   // by calling el.showPicker() on click — but ONLY on a real mouse pointer
   // (hover:hover + pointer:fine). That media query cleanly excludes ALL touch
@@ -17874,7 +18283,7 @@ function _initDateAffordance(){
   if(_desktopPointer){
     document.addEventListener('click',e=>{
       const el=e.target;
-      if(!el||!el.matches||!el.matches('input[type="date"],input[type="month"],input[type="time"]'))return;
+      if(!el||!el.matches||!el.matches('input[type="month"],input[type="time"]'))return;
       if(!el.closest('.erow[data-datelabel]'))return;
       if(typeof el.showPicker!=='function')return;
       try{el.showPicker();}catch(_){/* not user-activated / unsupported — ignore */}
@@ -17882,6 +18291,7 @@ function _initDateAffordance(){
   }
 }
 function render(){
+  _fxClose();   // the open dropdown/date picker belongs to the DOM this render replaces
   const app=document.getElementById('app');
   // Preserve scroll position across the innerHTML swap. Without this,
   // every state mutation that re-renders (check-in, mark present,
@@ -17929,6 +18339,7 @@ function render(){
     // freshly built DOM so the "Add date" affordance paints without a reload.
     _initDateAffordance();
     _syncEmptyDates();
+    _fxEnhance(app);   // every <select> / date input gets the app's own trigger
     initPullToRefresh();
     // Glass-nav dynamics — slide the active pill to the current tab after
     // layout, and bind the scroll-shrink listener once. Both no-op / are
@@ -23439,19 +23850,6 @@ function _jumpToDate(v){
 // Back to today. null (not TODAY) so the anchor falls through to the same
 // default a fresh boot has - one state for "not jumped anywhere".
 function _backToToday(){S.selDay=null;render();}
-// The date input sits transparent OVER the pill so a TAP opens the native picker
-// on its own - showPicker() from a handler is blocked/janky on iOS Safari, and a
-// hidden input cannot be opened there at all. On desktop the opposite is true:
-// clicking an opacity:0 input's body opens nothing, so showPicker() is needed.
-// Gated on a real mouse pointer, the same media query _bindDateAffordance uses,
-// which cleanly excludes every touch device. showPicker throws without a user
-// gesture or when unsupported - swallow.
-function _clsDateJumpOpen(el){
-  try{
-    if(!el||!el.showPicker)return;
-    if(window.matchMedia&&window.matchMedia('(hover:hover) and (pointer:fine)').matches)el.showPicker();
-  }catch(_){}
-}
 // Parses the synthetic class id getDC() builds: 'YYYY-MM-DD_HH:MM_legacy'
 function _parseCID(id){const m=String(id||'').match(/^(\d{4}-\d{2}-\d{2})_(\d{2}:\d{2})_(.+)$/);if(!m)return null;return{date:m[1],time:m[2],legacy:m[3]};}
 
@@ -25972,7 +26370,7 @@ function _openJoinDate(sid){
   if(S.editStuFor!==sid)S._editStuReturnTo=null;
   requestAnimationFrame(function(){
     const el=document.getElementById('es-trainstart');
-    if(el){el.scrollIntoView({block:'center'});el.focus();}
+    if(el)_fxOpenFor(el);   // the app's date picker (the native input is hidden)
   });
 }
 // Open Edit Student and land on the Health tab (openEditStu defaults to 'basic').
@@ -27887,7 +28285,7 @@ function rCEnd(){
   return `<div class="cov cov-w380" onclick="${busy?'':'closeClsEnd()'}"><div class="csheet csheet-inset" onclick="event.stopPropagation()">`
     +`<div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:20px;color:var(--text);margin-bottom:8px">Remove from timetable</div>`
     +`<div style="font-size:14px;color:var(--text2);margin-bottom:20px;line-height:1.5">${escHtml(ce.label)}</div>`
-    +`<div class="ef" style="margin-bottom:8px"><div class="erow" data-datelabel="${escAttr(_dowDM(ce.value))}"><div class="elbl">Last class</div><input id="cend-date" class="einput" type="date" data-datefmt="dow" value="${escAttr(ce.value)}"${ce.min?` min="${escAttr(ce.min)}"`:''} oninput="clsEndPick(this.value)" onchange="clsEndPick(this.value)" ${busy?'disabled':''}/></div></div>`
+    +`<div class="ef" style="margin-bottom:8px"><div class="erow"><div class="elbl">Last class</div><input id="cend-date" class="einput" type="date" value="${escAttr(ce.value)}"${ce.min?` min="${escAttr(ce.min)}"`:''} oninput="clsEndPick(this.value)" onchange="clsEndPick(this.value)" ${busy?'disabled':''}/></div></div>`
     +`<div style="font-size:12px;color:var(--text3);margin-bottom:20px">Past classes and attendance stay.</div>`
     +`<div style="display:flex;gap:10px"><button class="bsm" style="flex:1;padding:13px;border-radius:10px;font-size:15px" onclick="closeClsEnd()" ${busy?'disabled':''}>Cancel</button>`
     +`<button style="flex:1;background:var(--red);color:#fff;border:none;border-radius:10px;padding:13px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:15px;cursor:pointer${wait?';opacity:.6':''}" onclick="clsEndSave()" ${wait?'disabled':''}>${busy?'Working…':'Remove'}</button></div>`
@@ -28430,6 +28828,16 @@ async function toggleEv(id,intent){
 function openAddEv(){S.addEv=true;S.editEv=null;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
 function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
 function closeEEdit(){S.editEv=null;S.addEv=false;S.evGymSel=null;S.evGymDlg=null;render();}
+// The deadline pickers stop at the event day and mark it with a dot (mock p2).
+function _evCapAttrs(d){return d?' max="'+escAttr(d)+'" data-fx-mark="'+escAttr(d)+'" data-fx-hint="'+escAttr('On or before the event, '+_dowDM(d)+'.')+'"':'';}
+function _evDateSync(){
+  const d=String((document.getElementById('ev-date')||{}).value||'');
+  ['ev-sclose','ev-pclose'].forEach(id=>{
+    const el=document.getElementById(id);if(!el)return;
+    if(d){el.max=d;el.setAttribute('data-fx-mark',d);el.setAttribute('data-fx-hint','On or before the event, '+_dowDM(d)+'.');}
+    else{el.removeAttribute('max');el.removeAttribute('data-fx-mark');el.removeAttribute('data-fx-hint');}
+  });
+}
 // Active units, in UNITS order; ids=null -> all of them.
 function _evGymUnits(ids){return UNITS.filter(u=>u&&u.active&&u._dbId&&(!ids||ids.includes(u._dbId)));}
 // What is typed in the open event form, or null when it isn't on screen.
