@@ -728,6 +728,12 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
 .badd{background:none;border:1.5px dashed var(--border2);border-radius:8px;padding:8px 12px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;color:var(--text3);cursor:pointer;display:flex;align-items:center;gap:6px;width:100%;letter-spacing:.5px}
 .cov{position:absolute;inset:0;background:rgba(0,0,0,.5);z-index:300;display:flex;align-items:flex-end;overscroll-behavior:contain;touch-action:none}
 .csheet{background:var(--surface);border-radius:20px 20px 0 0;padding:24px;width:100%;max-width:500px;margin-left:auto;margin-right:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+/* 193: a confirm sheet inset 16px each side on a phone, safe-area bottom (Remove from timetable) */
+.csheet.csheet-inset{width:calc(100% - 32px);padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+/* 193: Manage > Classes end dates */
+.ctag-ends{background:var(--amber-bg);color:var(--amber-text);border:1px solid var(--amber-border)}
+.ctag-ended{background:var(--input-bg);color:var(--text2);border:1px solid var(--border)}
+.citem.cended{opacity:.6;box-shadow:none;background:transparent;border-style:dashed}
 /* ── DESKTOP OVERLAYS (>=900px). CSS ONLY, entirely inside one media query, so
    below the breakpoint not a single declaration applies and mobile renders
    byte-identically to before.
@@ -758,6 +764,7 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
   /* Same (0,3,1) specificity as the default above, so SOURCE ORDER decides the
      tie — these must stay below it. */
   .cov.cov-w380>.csheet{max-width:380px!important}
+  .cov>.csheet.csheet-inset{width:100%;padding:24px}   /* 193: the dialog, as every other sheet */
   .cov.cov-w640>.csheet{max-width:640px!important}
   /* .panel — profiles and the attendance list. Wider only. Same side, same
      slide-in, same behaviour; it stays a panel and does not become a modal. */
@@ -2342,6 +2349,44 @@ function _occEnded(dateKey,timeHHMM,durMin){
   return (n.getHours()*60+n.getMinutes())>endMin;
 }
 function _exsForDay(dateKey,unitDbId){return (CEXC[dateKey]||[]).filter(e=>!unitDbId||e.unitId===unitDbId);}
+// 193 — THE rule for "does this class run on this date", the same as the SQL
+// public._class_runs_on (192): not hidden (active is not false), on its weekday,
+// and not after its last day (ends_on, inclusive; null = no end). Takes a raw
+// public.classes row (CLASSES); dateKey is 'YYYY-MM-DD' (a calendar day, read at
+// local midnight). Every app reader asks here: getDC, _occFor, _trialSlotGroups,
+// rManage, saveCls's duplicate check.
+function _clsRunsOn(row,dateKey){
+  if(!row||!dateKey||row.active===false)return false;
+  const d=new Date(String(dateKey).slice(0,10)+'T00:00:00');
+  if(isNaN(d.getTime())||Number(row.day_of_week)!==d.getDay()||row.day_of_week==null)return false;
+  const e=row.ends_on?String(row.ends_on).slice(0,10):null;
+  return !e||String(dateKey).slice(0,10)<=e;
+}
+// 193 — the SQL public._class_next_on: the first day on or after fromKey on the
+// class's weekday, if _clsRunsOn holds there; null = no session left.
+function _clsNextOn(row,fromKey){
+  if(!row||!fromKey||row.day_of_week==null)return null;
+  const f=new Date(String(fromKey).slice(0,10)+'T00:00:00');
+  const w=Number(row.day_of_week);
+  if(isNaN(f.getTime())||!(w>=0&&w<=6))return null;
+  f.setDate(f.getDate()+((w-f.getDay()+7)%7));
+  const k=dk(f);
+  return _clsRunsOn(row,k)?k:null;
+}
+// 193 — the last session on or before a day: the latest date <= upToKey on the
+// class's weekday (no rule: the callers pass ends_on or today). 'YYYY-MM-DD'.
+function _clsLastOnOrBefore(row,upToKey){
+  if(!row||!upToKey||row.day_of_week==null)return null;
+  const f=new Date(String(upToKey).slice(0,10)+'T00:00:00');
+  const w=Number(row.day_of_week);
+  if(isNaN(f.getTime())||!(w>=0&&w<=6))return null;
+  f.setDate(f.getDate()-((f.getDay()-w+7)%7));
+  return dk(f);
+}
+// 193 — "Mon 30 Nov" (weekday always shown)
+function _dowDM(key){const d=new Date(String(key||'').slice(0,10)+'T00:00:00');return isNaN(d.getTime())?String(key||''):DS[d.getDay()]+' '+d.getDate()+' '+MS[d.getMonth()];}
+// 193 — the raw CLASSES row behind a TT card (by its classes.id)
+function _clsRow(classId){return classId?(CLASSES.find(r=>r&&r.id===classId)||null):null;}
 // _projClsRow — project a raw public.classes row (with joined
 // instructor staff) into the TT-shape entry every consumer expects.
 // Used by rebuildTT(). Migration 43 switched the attendance FK to
@@ -2365,6 +2410,7 @@ function _projClsRow(row){
     ins:insName,
     dur:row.duration_minutes||60,
     aud:row.audience||'Adults',
+    endsOn:row.ends_on?String(row.ends_on).slice(0,10):null,   // 193: last day, inclusive
   };
 }
 function rebuildTT(){
@@ -3027,7 +3073,8 @@ function getDC(d){
     oo.sort((a,b)=>String(a.time).localeCompare(String(b.time)));
     return oo;
   }
-  const base=(TT[d.getDay()]||[]).map(c=>({...c,date:dateKey,id:dateKey+'_'+c.time+'_'+c.id}));
+  const base=(TT[d.getDay()]||[]).filter(c=>_clsRunsOn(_clsRow(c.classId),dateKey))   // 193: ends_on (an ended class stays on and before its last day)
+    .map(c=>({...c,date:dateKey,id:dateKey+'_'+c.time+'_'+c.id}));
   // Match recurring cards to exceptions by CLASSID only — never by time.
   for(const card of base){
     for(const e of exs){
@@ -3065,7 +3112,7 @@ function _occFor(cid){
     return {};
   }
   const found=(TT[new Date(p.date+'T00:00:00').getDay()]||[]).find(x=>x.id===p.legacy);
-  if(!found)return {};
+  if(!found||!_clsRunsOn(_clsRow(found.classId),p.date))return {};   // 193: not after its ends_on
   const card={...found};
   for(const e of _exsForDay(p.date,unitDbId)){
     if(!e.classId||e.classId!==card.classId)continue;
@@ -15668,7 +15715,7 @@ function _trialSlotGroups(t){
     // ≥2h lead time applies ONLY to days AFTER today (i>0). Past days and today
     // (i<=0) show ALL their classes — a class that already ran may be the one the
     // person came for; excluding it is exactly the bug #4 fixes.
-    let day=matches.filter(cl=>cl.day_of_week===dow&&(i<=0||(i*1440+hhmmToMin(cl.time))>=nowMin+LEAD_MIN));
+    let day=matches.filter(cl=>_clsRunsOn(cl,dateStr)&&(i<=0||(i*1440+hhmmToMin(cl.time))>=nowMin+LEAD_MIN));   // 193: weekday + ends_on
     if(!day.length)continue;
     day.sort((a,b)=>hhmmToMin(a.time)-hhmmToMin(b.time));
     // CALENDAR weeks, Monday-based — not rolling 7-day windows anchored on today.
@@ -16407,9 +16454,26 @@ function rManage(){
   // attendance history (error 23503), so we can drop the archive flow
   // and use plain Delete. confDel() handles the friendly fallback.
   const header=`<div style="margin-bottom:12px"><div style="font-size:13px;color:var(--text2)">Editing the weekly timetable. Changes apply to all future weeks.</div></div>`;
+  // 193: end dates. Which classes have history (classes_with_history, once per
+  // unit): history -> Remove (sets the last day), none -> Delete. Unknown (still
+  // loading) or failed -> Remove for every class, the safe default.
+  const cur=UNITS.find(u=>u.name===S.unit);const unitDbId=cur&&cur._dbId;
+  _clsHistEnsure(unitDbId);
+  const h=(S.clsHist&&S.clsHist.unit===unitDbId&&S.clsHist.ok)?S.clsHist:null;
+  const today=dk(TODAY);
   const renderCard=(c,dow)=>{
     const t=CT.find(x=>x.id===c.type)||CT[0];
-    return `<div class="citem"><div class="cit">${fmtT12(c.time)}</div><div class="cii"><div class="cin">${t.lbl}</div><div class="cim"><span>${escHtml(c.ins.replace('Prof. ',''))}</span><span>·</span><span>${c.dur}min</span><span>·</span><span class="ctag ${t.tc}" style="font-size:10px;padding:1px 5px">${c.aud}</span></div></div><div style="display:flex;gap:6px"><button class="bedit" onclick="openEditCls('${c.id}',${dow})">Edit</button><button class="bedit" style="color:var(--red-text);border-color:var(--red-border)" onclick="reqDel('${c.id}',${dow})">Delete</button></div></div>`;
+    const row=_clsRow(c.classId);
+    const ended=!_clsNextOn(row,today);              // no session left: ended (shown while inside the window)
+    const last=c.endsOn?_clsLastOnOrBefore(row,c.endsOn):null;
+    const tag=ended?` <span class="ctag ctag-ended" style="font-size:10px;padding:1px 5px">ENDED ${escHtml(last?(Number(last.slice(8,10))+' '+MS[Number(last.slice(5,7))-1]).toUpperCase():'')}</span>`
+      :c.endsOn?` <span class="ctag ctag-ends" style="font-size:10px;padding:1px 5px">LAST CLASS ${escHtml(_dowDM(last||c.endsOn).toUpperCase())}</span>`:'';
+    const cid=escAttr(c.id),uid=escAttr(c.classId||'');
+    const del=(h&&!h.ids.has(c.classId))
+      ?`<button class="bedit" style="color:var(--red-text);border-color:var(--red-border)" onclick="reqDel('${cid}',${dow})">Delete</button>`
+      :`<button class="bedit" style="color:var(--red-text);border-color:var(--red-border)" onclick="openClsEnd('${cid}',${dow})">Remove</button>`;
+    const btns=ended?`<button class="bedit" onclick="clsEndUndo('${uid}')">Undo</button>`:`<button class="bedit" onclick="openEditCls('${cid}',${dow})">Edit</button>${del}`;
+    return `<div class="citem${ended?' cended':''}"><div class="cit">${fmtT12(c.time)}</div><div class="cii"><div class="cin">${escHtml(t.lbl)}</div><div class="cim"><span>${escHtml(String(c.ins||'').replace('Prof. ',''))}</span><span>·</span><span>${escHtml(c.dur)}min</span><span>·</span><span class="ctag ${t.tc}" style="font-size:10px;padding:1px 5px">${escHtml(c.aud)}</span>${tag}</div></div><div style="display:flex;gap:6px">${btns}</div></div>`;
   };
   const dayBlocks=[1,2,3,4,5,6,0].map(dow=>{
     const cls=(TT[dow]||[]).slice().sort((a,b)=>a.time.localeCompare(b.time));
@@ -16505,7 +16569,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -16914,7 +16978,8 @@ function _applyDateLabel(row,el){
       if(m){const d=new Date(Number(m[1]),Number(m[2])-1,1);lbl=isNaN(d.getTime())?v:d.toLocaleDateString(undefined,{month:'short',year:'numeric'});}
     }else{
       const d=new Date(v+'T00:00:00');   // date: parse at LOCAL midnight (day never shifts)
-      lbl=isNaN(d.getTime())?v:d.toLocaleDateString();
+      // 193: data-datefmt="dow" on the input -> "Mon 30 Nov" (weekday always shown)
+      lbl=isNaN(d.getTime())?v:(el.dataset&&el.dataset.datefmt==='dow')?_dowDM(v):d.toLocaleDateString();
     }
     row.setAttribute('data-datelabel',lbl);
   }else{
@@ -21016,7 +21081,10 @@ async function _fetchUnitScoped(c){
     // Etapa 1 — schedule lives in public.classes. Join staff so we
     // can render the instructor's clean display name without a
     // second lookup. Order so rebuildTT sees a stable shape.
-    c.from('classes').select('id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)').eq('active',true).order('day_of_week').order('time'),
+    // 193: plus ends_on; a class that ended stays loaded while its last day is
+    // inside the attendance window (ATT_WIN_FROM), so past days still show it
+    // for late attendance. getDC / _occFor decide per date (_clsRunsOn).
+    c.from('classes').select('id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,ends_on,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)').eq('active',true).or('ends_on.is.null,ends_on.gte.'+ATT_WIN_FROM).order('day_of_week').order('time'),
     _fetchAllPromotions(c),
     c.from('events').select('id,legacy_id,title,date,date_text,type,description,link,competing_legacy_ids,supporting_legacy_ids,unit_legacy_ids,unit_ids').order('date'),
     c.from('programme_weeks').select('id,legacy_id,week_index,week_start,unit_id,theme,color,programs,stand_up,ground,notes').order('week_start'),
@@ -23204,7 +23272,8 @@ async function undoCI(id){
   await refreshStudentStats(stu._dbId);
   drainAttendanceQueue();
 }
-function setAtab(t){S.atab=t;render();if(t==='photos'&&canEditClassCounts())loadPhotoQueue();}
+function setAtab(t){S.atab=t;if(t==='manage')S.clsHist=null;   /* 193: re-read classes_with_history */
+  render();if(t==='photos'&&canEditClassCounts())loadPhotoQueue();}
 function setPtab(t){S.ptab=t;render();}
 function setRseg(s){S.rseg=s;render();}
 function setPresUnit(u){S.presUnit=u;render();}
@@ -26691,7 +26760,7 @@ function setCel(v){
 // migration 79 — Camperdown HQ runs legit simultaneous same-type classes
 // (2 mats). Duplicate protection is now a soft client-side confirm below;
 // skipDupConfirm bypasses it on the confirmed "Create anyway" retry.
-const _CLS_SELECT='id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)';
+const _CLS_SELECT='id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,ends_on,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)';
 // Instructor change on an existing class. teaching_stats resolves every past
 // occurrence through the CURRENT classes.instructor_id unless an
 // instructor_override names someone, so a bare update rewrites history.
@@ -26788,7 +26857,8 @@ async function saveCls(skipDupConfirm,instrMode){
   // the confirm as an accident guard. skipDupConfirm=true on the retry.
   if(!skipDupConfirm){
     const editId=(S.editCls&&S.editCls.classId)||null;
-    const dupe=CLASSES.find(x=>x&&x.id!==editId&&x.unit_id===unitDbId&&x.day_of_week===dow&&String(x.time||'').slice(0,5)===time&&x.type===type);
+    const dupe=CLASSES.find(x=>x&&x.id!==editId&&x.unit_id===unitDbId&&x.day_of_week===dow&&String(x.time||'').slice(0,5)===time&&x.type===type
+      &&_clsNextOn(x,dk(TODAY))!==null);   // 193: an ended class (no session left) is not a duplicate
     if(dupe){
       const typeLabel=(CT.find(t=>t.id===type)||CT[0]).lbl;
       const dayLabel=DL[dow];
@@ -26907,6 +26977,100 @@ async function confDel(){
   showSaveToast2('Class deleted.');
 }
 function cancelDel(){if(S.clsSaving)return;S.cdel=null;queueMicrotask(render);/* deferred: closing the confirm mid-click re-exposes the list; a re-dispatched click could otherwise land on a recreated Delete button */}
+// ── 193 — class end dates (Manage > Classes) ────────────────────────────────
+// Which classes have history (attendance / trial booking / trial session): one
+// classes_with_history(unit) call per unit while Manage is open. Unknown or
+// failed -> every class offers Remove (rManage), never a Delete that the DB
+// would refuse anyway.
+function _clsHistEnsure(unitDbId){
+  if(!unitDbId||(S.clsHist&&S.clsHist.unit===unitDbId))return;
+  S.clsHist={unit:unitDbId,ok:false,ids:new Set()};
+  const cli=initSupabase();if(!cli)return;
+  Promise.resolve(cli.rpc('classes_with_history',{p_unit:unitDbId})).then(r=>{
+    if(!S.clsHist||S.clsHist.unit!==unitDbId)return;
+    if(r&&!r.error&&Array.isArray(r.data)){
+      const ids=r.data.map(x=>typeof x==='string'?x:(x&&(x.classes_with_history||Object.values(x)[0]))).filter(Boolean);
+      S.clsHist={unit:unitDbId,ok:true,ids:new Set(ids)};
+    }else console.warn('[mybjj] classes_with_history:',r&&r.error);
+    render();
+  },e=>{console.warn('[mybjj] classes_with_history:',e);});
+}
+// Remove sheet: "Last class" defaults to the class's most recent session on or
+// before today; it can't be earlier than the class's last day with attendance
+// (one read of attendance, max class_date, when the sheet opens).
+function openClsEnd(cid,dow){
+  const c=(TT[dow]||[]).find(x=>x.id===cid);if(!c||!c.classId)return;
+  const row=_clsRow(c.classId);
+  const today=dk(TODAY);
+  const def=_clsLastOnOrBefore(row,today)||today;
+  const t=CT.find(x=>x.id===c.type)||CT[0];
+  S.cend={classId:c.classId,dow,label:DL[dow]+' '+fmtT12(c.time)+' '+t.lbl,value:def,min:null,loading:true,busy:false};
+  queueMicrotask(render);   // deferred like reqDel: never rebuild the DOM mid-click
+  const cli=initSupabase();
+  if(!cli){S.cend.loading=false;return;}
+  const classId=c.classId;
+  Promise.resolve(cli.from('attendance').select('class_date').eq('class_id',classId).order('class_date',{ascending:false}).limit(1)).then(r=>{
+    if(!S.cend||S.cend.classId!==classId)return;
+    if(r&&r.error){console.warn('[mybjj] openClsEnd last attendance:',r.error);S.cend.err=true;}
+    const m=r&&!r.error&&Array.isArray(r.data)&&r.data[0]&&r.data[0].class_date?String(r.data[0].class_date).slice(0,10):null;
+    S.cend.min=m;S.cend.loading=false;
+    if(m&&S.cend.value<m)S.cend.value=m;     // e.g. a 'going' row on a later day
+    render();
+  },e=>{if(S.cend&&S.cend.classId===classId){console.warn('[mybjj] openClsEnd:',e);S.cend.loading=false;S.cend.err=true;render();}});
+}
+function closeClsEnd(){if(S.cend&&S.cend.busy)return;S.cend=null;queueMicrotask(render);}
+function clsEndPick(v){if(S.cend&&!S.cend.busy)S.cend.value=String(v||'');}
+// rCDel's markup (.cov.cov-w380 > .csheet) plus .csheet-inset (16px each side on a phone)
+function rCEnd(){
+  const ce=S.cend;if(!ce)return '';
+  const busy=!!ce.busy,wait=busy||!!ce.loading||!!ce.err;
+  return `<div class="cov cov-w380" onclick="${busy?'':'closeClsEnd()'}"><div class="csheet csheet-inset" onclick="event.stopPropagation()">`
+    +`<div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:20px;color:var(--text);margin-bottom:8px">Remove from timetable</div>`
+    +`<div style="font-size:14px;color:var(--text2);margin-bottom:20px;line-height:1.5">${escHtml(ce.label)}</div>`
+    +`<div class="ef" style="margin-bottom:8px"><div class="erow" data-datelabel="${escAttr(_dowDM(ce.value))}"><div class="elbl">Last class</div><input id="cend-date" class="einput" type="date" data-datefmt="dow" value="${escAttr(ce.value)}"${ce.min?` min="${escAttr(ce.min)}"`:''} oninput="clsEndPick(this.value)" onchange="clsEndPick(this.value)" ${busy?'disabled':''}/></div></div>`
+    +`<div style="font-size:12px;color:var(--text3);margin-bottom:20px">Past classes and attendance stay.</div>`
+    +`<div style="display:flex;gap:10px"><button class="bsm" style="flex:1;padding:13px;border-radius:10px;font-size:15px" onclick="closeClsEnd()" ${busy?'disabled':''}>Cancel</button>`
+    +`<button style="flex:1;background:var(--red);color:#fff;border:none;border-radius:10px;padding:13px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:15px;cursor:pointer${wait?';opacity:.6':''}" onclick="clsEndSave()" ${wait?'disabled':''}>${busy?'Working…':'Remove'}</button></div>`
+    +`</div></div>`;
+}
+// Replace a CLASSES row with the one the server returned, then re-project TT.
+function _clsRowReplace(newRow){
+  const ix=CLASSES.findIndex(x=>x&&x.id===newRow.id);
+  if(ix>=0)CLASSES[ix]=newRow;else CLASSES.push(newRow);
+  rebuildTT();
+}
+async function clsEndSave(){
+  const ce=S.cend;if(!ce||ce.busy||ce.loading||ce.err)return;
+  const v=String(ce.value||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||isNaN(new Date(v+'T00:00:00').getTime())){showSaveToast2('Pick the last class date.','error');return;}
+  if(ce.min&&v<ce.min){showSaveToast2('The last class can\'t be before '+_dowDM(ce.min)+' (it has attendance).','error');return;}
+  const cli=initSupabase();
+  if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  ce.busy=true;render();
+  const r=await cli.from('classes').update({ends_on:v}).eq('id',ce.classId).select(_CLS_SELECT).single();
+  if(S.cend)S.cend.busy=false;
+  if(r&&r.error||!(r&&r.data)){
+    console.warn('[mybjj] clsEndSave:',r&&r.error);
+    showSaveToast2(friendlyMutationError(r&&r.error),'error');render();return;
+  }
+  _clsRowReplace(r.data);
+  S.cend=null;render();
+  showSaveToast2(v<dk(TODAY)?'Removed from the timetable.':'Last class: '+_dowDM(_clsLastOnOrBefore(r.data,v)||v)+'.');
+}
+async function clsEndUndo(classId){
+  if(!classId||S.clsSaving)return;
+  const cli=initSupabase();
+  if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  S.clsSaving=true;
+  const r=await cli.from('classes').update({ends_on:null}).eq('id',classId).select(_CLS_SELECT).single();
+  S.clsSaving=false;
+  if(r&&r.error||!(r&&r.data)){
+    console.warn('[mybjj] clsEndUndo:',r&&r.error);
+    showSaveToast2(friendlyMutationError(r&&r.error),'error');render();return;
+  }
+  _clsRowReplace(r.data);render();
+  showSaveToast2('Back on the timetable.');
+}
 // ── Phase B2a — class_exceptions WRITE UI (per-class cancel + whole-day close) ──
 // Optimistic local writes mirroring confDel: mutate CEXC in place, render, NO
 // refetch — getDC/dayClosure read CEXC live, so the greyed-cancel / closed-banner

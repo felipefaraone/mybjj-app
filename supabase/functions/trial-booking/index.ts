@@ -473,12 +473,16 @@ Deno.serve(async (req) => {
 
     const { data: cls, error: clsErr } = await supabase
       .from("classes")
-      .select("id, unit_id, day_of_week, time, active, audience, type, duration_minutes")
+      .select("id, unit_id, day_of_week, time, active, audience, type, duration_minutes, ends_on")
       .eq("id", classId)
       .maybeSingle();
 
     if (clsErr || !cls) return bad("That class could not be found. Please pick another time.", origin);
     if (cls.active !== true) return bad("That class is no longer running. Please pick another time.", origin);
+    // 193: ends_on is the class's last day (inclusive); nothing after it
+    if (cls.ends_on && classDate > String(cls.ends_on).slice(0, 10)) {
+      return bad("That class is no longer running. Please pick another time.", origin);
+    }
     if (cls.unit_id !== unitRow.id) return bad("That class isn't at the academy you chose.", origin);
     if (weekdayOf(classDate) !== cls.day_of_week) return bad("That day doesn't match the class. Please pick another time.", origin);
     if (hhmm(String(cls.time)) !== clientTime) return bad("That time is no longer on the schedule. Please pick another time.", origin);

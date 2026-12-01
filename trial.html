@@ -599,7 +599,8 @@
       var d = addDays(syd.dateStr,i);
       var dateStr = d.toISOString().slice(0,10);
       var dow = d.getUTCDay();
-      var daySlots = matches.filter(function(r){ return r.day_of_week===dow; });
+      // 193: never past a class's last day (ends_on, inclusive; null = no end)
+      var daySlots = matches.filter(function(r){ return r.day_of_week===dow && (!r.ends_on || dateStr <= String(r.ends_on).slice(0,10)); });
       // Show a class until it ENDS, not until 2h before it starts: keep the slot
       // while its end time (day i*1440 + start minute + duration) is still in the
       // future vs "now". So future classes show, a class in progress (started but
@@ -1424,7 +1425,7 @@
   // ============================================================================
   function loadData(){
     var h = { apikey:ANON, Authorization:"Bearer "+ANON };
-    var tUrl = SUPA + "/rest/v1/public_timetable?select=class_id,unit_id,unit_name,day_of_week,day_name,start_time,start_time_raw,duration_minutes,audience,type_code,type_label&order=day_of_week,start_time_raw";
+    var tUrl = SUPA + "/rest/v1/public_timetable?select=class_id,unit_id,unit_name,day_of_week,day_name,start_time,start_time_raw,duration_minutes,audience,type_code,type_label,ends_on&order=day_of_week,start_time_raw";
     var uUrl = SUPA + "/rest/v1/public_units?select=unit_id,legacy_id,unit_name,address,city,phone,email";
     Promise.all([
       fetch(tUrl, { headers:h }).then(function(r){ return r.json(); }),
