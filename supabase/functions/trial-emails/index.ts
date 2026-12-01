@@ -38,6 +38,14 @@
 // answers inside the 150 s request timeout. Whatever it doesn't send stays due
 // and goes on the next hourly run, unless it passes the 2-day limit.
 //
+// CHALLENGE DAY (migration 197). The same run also sends "Your Challenge Day
+// opponent is ready" (_shared/challenge_emails.ts), one per pending fighter side x
+// recipient from public.challenge_email_candidates(now), kind 'challenge',
+// period_key = the fight id. It shares this run's budget (EMAIL_DAILY_CAP, `limit`,
+// MAX_EMAILS_PER_RUN, the 100 s send window) and goes AFTER the trial emails; it is
+// outside the one-email-per-day rule. A challenge read failure never stops the
+// trial emails: it is reported as challenge_error. Unsubscribe link: kind 'all'.
+//
 // Secrets: ENGAGEMENT_SECRET, EMAIL_UNSUB_SECRET (required to send),
 // RESEND_API_KEY, EMAIL_DAILY_CAP (optional). Auto: SUPABASE_URL,
 // SUPABASE_SERVICE_ROLE_KEY. RESEND_API_URL is a TEST seam only; leave it unset.
@@ -53,6 +61,9 @@ import { createPacedSender, MAX_EMAILS_PER_RUN, type SendResult } from "../_shar
 import { emailsSentToday as countSentToday } from "../_shared/sent_today.ts";
 type PacedSender = ReturnType<typeof createPacedSender>;
 import { unitAddressLine } from "../_shared/unit_address.ts";
+import {
+  type ChallengeCand, challengeFixture, challengeUnsubUrl, renderChallengeEmail,
+} from "../_shared/challenge_emails.ts";
 
 const DEFAULT_DAILY_CAP = 90;
 const PAGE = 1000; // PostgREST row cap: everything below is paginated
@@ -175,6 +186,12 @@ Deno.serve(async (req) => {
         results.push({ stream, code, subject, ok: r.ok, ...(r.ok ? {} : { error: r.error }) });
       }
     }
+    for (const guardian of [false, true]) {
+      const msg = renderChallengeEmail(challengeFixture(to, guardian), await challengeUnsubUrl(Deno.env.get("EMAIL_UNSUB_SECRET"), to));
+      const subject = TEST_SUBJECT_PREFIX + msg.subject;
+      const r = await sendViaResend(testSender, to, { ...msg, subject });
+      results.push({ stream: guardian ? "challenge_guardian" : "challenge_adult", code: "challenge", subject, ok: r.ok, ...(r.ok ? {} : { error: r.error }) });
+    }
     return json({
       mode: "test", to, wrote: "nothing",
       academies: Object.fromEntries((["adult", "kids"] as Stream[]).map((st) => [st, {
@@ -215,6 +232,21 @@ Deno.serve(async (req) => {
   } catch (e) {
     return json({ error: "read failed", detail: e instanceof Error ? e.message : String(e) }, 500);
   }
+  // Challenge Day (197). Read separately: a failure here never blocks the trial emails.
+  let ccands: ChallengeCand[] = [];
+  let challengeError: string | null = null;
+  try {
+    ccands = await fetchAllPages<ChallengeCand>((a, b) =>
+      supabase.rpc("challenge_email_candidates", { p_now: now.toISOString() }).range(a, b));
+  } catch (e) {
+    challengeError = e instanceof Error ? e.message : String(e);
+  }
+  const challengeRow = (c: ChallengeCand, action: string) => ({
+    action, recipient: c.recipient, period_key: c.period_key, is_guardian: c.is_guardian,
+    first_name: c.first_name, opponent: c.opponent_name, event_date: c.event_date,
+  });
+  const renderChallenge = async (c: ChallengeCand) =>
+    renderChallengeEmail(c, await challengeUnsubUrl(Deno.env.get("EMAIL_UNSUB_SECRET"), c.recipient));
 
   // What this run may send: the daily cap's remainder, a smaller `limit`, and at
   // most MAX_EMAILS_PER_RUN so the run ends inside the 150 s request timeout.
@@ -262,6 +294,15 @@ Deno.serve(async (req) => {
         });
       }
     }
+    const trialSlots = Math.min(budget, toSend.length);
+    const challengeDue = ccands.map((c, i) => challengeRow(c,
+      trialSlots + i < budget ? (c.attempt_status === "failed" ? "would_retry" : "would_send") : "over_daily_cap_next_run"));
+    const challengeSamples = [];
+    for (const guardian of [false, true]) {
+      const real = ccands.find((c) => c.is_guardian === guardian);
+      const base = real || challengeFixture("sample@example.invalid", guardian);
+      challengeSamples.push({ guardian, to: base.recipient, from_real_fight: !!real, ...(await renderChallenge(base)) });
+    }
     return json({
       mode: "dry_run", wrote: "nothing", now: now.toISOString(),
       daily_cap: envCap, emails_sent_today_all_kinds: emailsSentToday, max_per_run: MAX_EMAILS_PER_RUN, budget_this_run: budget,
@@ -276,6 +317,11 @@ Deno.serve(async (req) => {
       warnings: Deno.env.get("EMAIL_UNSUB_SECRET") ? [] : ["EMAIL_UNSUB_SECRET not set: samples have no unsubscribe link, and send:true will refuse"],
       due,
       samples,
+      challenge: {
+        error: challengeError, due: ccands.length,
+        would_send: Math.max(0, Math.min(ccands.length, budget - trialSlots)),
+        list: challengeDue, samples: challengeSamples,
+      },
     }, 200);
   }
 
@@ -321,6 +367,42 @@ Deno.serve(async (req) => {
     if (res.ok) sent++;
     else { failed++; failures.push({ recipient: c.recipient, period_key: c.period_key, error: res.error }); }
   }
+  // Challenge Day: after the trial emails, inside what is left of the same budget.
+  // Claim = a row in email_sends (kind 'challenge'); 137's unique key (kind,
+  // period_key, student_id, recipient_email) makes it exclusive. A genuine failure
+  // (not the in-flight 'sending' marker) is re-taken.
+  const claimChallenge = async (c: ChallengeCand): Promise<string | null> => {
+    if (c.attempt_status === "failed") {
+      const { data, error: e } = await supabase.from("email_sends")
+        .update({ status: "failed", error: "sending", sent_at: null })
+        .eq("kind", "challenge").eq("period_key", c.period_key).eq("student_id", c.student_id)
+        .eq("recipient_email", c.recipient).eq("status", "failed").neq("error", "sending")
+        .select("id");
+      return !e && data && data.length ? data[0].id : null;
+    }
+    const { data, error: e } = await supabase.from("email_sends").insert({
+      kind: "challenge", period_key: c.period_key, student_id: c.student_id, recipient_email: c.recipient,
+      status: "failed", error: "sending",
+    }).select("id");
+    return !e && data && data.length ? data[0].id : null;
+  };
+  let cSent = 0, cFailed = 0, cOverCap = 0, cDeferred = 0, cLost = 0;
+  for (const c of ccands) {
+    if (attempts >= budget) { cOverCap++; continue; }
+    if (!stopReason && !sender.canStartAnother()) stopReason = "run time budget reached";
+    if (stopReason) { cDeferred++; continue; }
+    const id = await claimChallenge(c);
+    if (!id) { cLost++; continue; }
+    attempts++;
+    const res = await sendViaResend(sender, c.recipient, await renderChallenge(c));
+    retries429 += Math.max(0, res.attempts - 1);
+    if (res.stop) stopReason = "Resend rate limit: " + (res.error || "429");
+    await supabase.from("email_sends")
+      .update(res.ok ? { status: "sent", error: null, sent_at: new Date().toISOString() } : { status: "failed", error: res.error || "send failed" })
+      .eq("id", id);
+    if (res.ok) cSent++;
+    else { cFailed++; failures.push({ kind: "challenge", recipient: c.recipient, period_key: c.period_key, error: res.error }); }
+  }
   return json({
     mode: "send", now: now.toISOString(),
     daily_cap: envCap, emails_sent_today_before_run: emailsSentToday, budget_this_run: budget,
@@ -328,6 +410,10 @@ Deno.serve(async (req) => {
     over_daily_cap: overCap, claimed_by_another_run: lostClaim,
     max_per_run: MAX_EMAILS_PER_RUN, deferred_to_next_run: deferred, stopped: stopReason,
     retries_after_429: retries429, run_ms: sender.elapsedMs(),
+    challenge: {
+      error: challengeError, due: ccands.length, emails_sent: cSent, emails_failed: cFailed,
+      over_daily_cap: cOverCap, deferred_to_next_run: cDeferred, claimed_by_another_run: cLost,
+    },
     failures,
   }, 200);
 });

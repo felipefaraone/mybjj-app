@@ -14846,7 +14846,13 @@ function rEvents(isA){
     // Challenge Day 2B: staff get the coach block (mock c2) on an upcoming
     // challenge card instead of the participation block. _evCard only builds
     // upcoming cards (hero + Later).
-    const part=(e.type==='challenge_day'&&isStaffOrOwner())?_cdCoachHtml(e):_evPartHtml(e,me,{});
+    // Challenge Day 2C: anyone challenge_my_status returns people for gets the
+    // member block (_cdMemberHtml); staff keep the coach block below their own.
+    let part;
+    if(e.type==='challenge_day'){
+      const _mem=_cdMemberHtml(e,me);
+      part=isStaffOrOwner()?(_mem+_cdCoachHtml(e)):(_mem||_evPartHtml(e,me,{}));
+    }else part=_evPartHtml(e,me,{});
     // Head: hero gets the eyebrow, everything else gets the date block.
     let head;
     if(opts.hero){
@@ -15754,6 +15760,449 @@ function _cdOpenFromNotif(evDbId){
   S.tab='schedule';S.schedMode='events';
   openCd(evDbId,'signups');
 }
+// ══ Challenge Day 2C — members and parents (mocks m1–m8, p1, p2, d1) ══════════
+// Contract: supabase/191_challenge_day.sql. Reads: challenge_my_status (everything
+// about the people the viewer acts for: self + kids with 'manage'),
+// challenge_fight_card, challenge_unmatched. Writes: challenge_sign_up,
+// challenge_respond, challenge_withdraw; each one then refetches.
+// Person status is p.status from the RPC, never re-derived; one render function
+// per status (_cdmStateHtml). Weight / height / dob shown are only the viewer's own
+// people (p.profile, their STUDENTS row) and the RPC's opponent object.
+// Cache: S.cdMy[eventDbId] = {data:{st,card,wait}, loading, err, p}.
+function _cdmLoad(evDbId,force){
+  if(!evDbId)return Promise.resolve(null);
+  S.cdMy=S.cdMy||{};
+  const c=S.cdMy[evDbId]||(S.cdMy[evDbId]={data:null,loading:false,err:false,p:null});
+  if(c.loading)return c.p;
+  if(!force&&(c.data||c.err))return Promise.resolve(c.data);
+  const cli=initSupabase();
+  if(!cli){c.err=true;return Promise.resolve(null);}
+  c.loading=true;c.err=false;
+  const call=(name)=>Promise.resolve(cli.rpc(name,{p_event:evDbId})).then(r=>{if(!r||r.error)throw (r&&r.error)||new Error(name);return r.data;});
+  c.p=Promise.all([call('challenge_my_status'),call('challenge_fight_card'),call('challenge_unmatched')]).then(([st,card,wait])=>{
+    c.loading=false;
+    c.data={st:(st&&typeof st==='object')?st:null,card:Array.isArray(card)?card:[],wait:Array.isArray(wait)?wait:[]};
+    render();return c.data;
+  },e=>{c.loading=false;console.warn('[mybjj] challenge member load:',e);if(!c.data)c.err=true;render();return c.data;});
+  return c.p;
+}
+function _cdmRetry(evDbId){if(S.cdMy&&S.cdMy[evDbId])S.cdMy[evDbId].err=false;_cdmLoad(evDbId,true);render();}
+function _cdmData(evDbId){const c=S.cdMy&&S.cdMy[evDbId];return (c&&c.data)||null;}
+function _cdmPeople(evDbId){const d=_cdmData(evDbId);return (d&&d.st&&Array.isArray(d.st.people))?d.st.people:[];}
+function _cdmPerson(evDbId,sid){return _cdmPeople(evDbId).find(p=>p&&p.student_id===sid)||null;}
+// A challenge notification was opened: every cached event refetches.
+function _cdmRefetchAll(){Object.keys(S.cdMy||{}).forEach(id=>_cdmLoad(id,true));}
+
+// ── who is who ───────────────────────────────────────────────────────────────
+function _cdmIsSelf(p){return !!p&&p.via==='self';}
+function _cdmName(p){return String(p&&p.first_name||'').trim()||'Your child';}
+function _cdmPoss(p){return _cdmIsSelf(p)?'Your':_cdmName(p)+'\'s';}           // "Your fight" / "Leo's fight"
+function _cdmLocal(p){return p?STUDENTS.find(x=>x&&x._dbId===p.student_id)||null:null;}   // own people only
+function _cdmGym(s){const u=s?UNITS.find(x=>x&&x.id===s.unit):null;return (u&&u.name)||'';}
+function _cdmMyAv(p,size){
+  const s=_cdmLocal(p);
+  if(s)return avStu(s,size);
+  return av(_cdIni(p&&p.first_name),'',size);
+}
+function _cdmLabel(p){return _cdmIsSelf(p)?'You':_cdmName(p);}
+// Opponent: a member's profile is tappable only for an adult present in STUDENTS.
+function _cdmOppLocal(o){
+  if(!o||o.prog!=='adult'||o.is_guest||!o.student_id)return null;
+  return STUDENTS.find(x=>x&&x._dbId===o.student_id)||null;
+}
+function _cdmOppAv(o,size){
+  if(!o)return av('?','',size);
+  const s=_cdmOppLocal(o);
+  if(s)return avStu(s,size);
+  if(o.prog==='adult'&&o.photo_url&&!o.is_guest)return avStu({prog:'adult',photoUrl:o.photo_url,initials:_cdIni(o.name),belt:o.belt||'',_dbId:o.student_id},size);
+  return av(_cdIni(o.name),o.belt||'',size);
+}
+function _cdmOppTap(o){
+  const s=_cdmOppLocal(o);
+  return s?' data-sid="'+escAttr(s.id)+'" onclick="event.stopPropagation();_cdmOpenProfile(this.dataset.sid)" style="cursor:pointer"':'';
+}
+function _cdmOpenProfile(legacyId){if(!legacyId)return;S.cdmSheet=null;S.cdmCard=null;viewStu(legacyId,'schedule');}
+function _cdmUnanswered(f){return !!f&&(f.my_response==null||f.my_response==='pending');}
+function _cdmTime(t){return t?String(t).slice(0,5):'';}
+
+// ── pieces ───────────────────────────────────────────────────────────────────
+function _cdmHead(p,tag){
+  return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><div class="ev-stat-k" style="margin:0">'+escHtml(_cdmPoss(p)+' fight')+'</div>'+(tag||'')+'</div>';
+}
+function _cdmLine(txt){return '<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-top:6px">'+escHtml(txt)+'</div>';}
+function _cdmCant(evId,p){
+  return '<div style="margin-top:10px"><button class="ev-more" style="font-size:13px" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();openCdmCant(this.dataset.ev,this.dataset.sid)">Can\'t make it</button></div>';
+}
+// "N others are still waiting" (m3): the unmatched in this person's group. Hidden at 0.
+function _cdmWaitRows(evId,prog){const d=_cdmData(evId);return ((d&&d.wait)||[]).filter(w=>w&&w.prog===prog);}
+function _cdmWaitRow(evId,p){
+  const rows=_cdmWaitRows(evId,p.prog);
+  if(!rows.length)return '';
+  const faces=rows.slice(0,4).map((w,i)=>'<span style="display:inline-flex;border-radius:50%;box-shadow:0 0 0 2px var(--card);'+(i?'margin-left:-8px':'')+'">'+av(_cdIni(w.name),w.belt||'',26)+'</span>').join('');
+  const n=rows.length;
+  return '<button class="ev-grp" data-ev="'+escAttr(evId)+'" data-prog="'+escAttr(p.prog||'adult')+'" onclick="event.stopPropagation();openCdmWaiting(this.dataset.ev,this.dataset.prog)" style="display:flex;align-items:center;gap:10px;width:100%;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);text-align:left;cursor:pointer">'
+    +'<span style="display:inline-flex;align-items:center;flex-shrink:0">'+faces+'</span>'
+    +'<span style="font-size:13px;color:var(--text2);line-height:1.4"><b style="color:var(--text)">'+n+(n===1?' other</b> is':' others</b> are')+' still waiting for an opponent</span></button>';
+}
+// Tale of the tape (m4 / p1 / d1). Left: the viewer's person. Right: the opponent.
+function _cdmTale(p,f){
+  const o=f.opponent||{};
+  const s=_cdmLocal(p);
+  const prof=p.profile||{};
+  const myAge=s?_ageFromDob(s.dob):null;
+  const dash='<span style="color:var(--text3)">—</span>';
+  const v=(x,suf)=>x==null||x===''?dash:escHtml(String(x)+(suf||''));
+  const beltL=s&&s.belt?_cdBelt(s.belt,s.deg,p.prog,true):dash;
+  const beltR=o.belt?'<div style="display:flex;justify-content:flex-end">'+_cdBelt(o.belt,o.degree,o.prog,true)+'</div>':dash;
+  const row=(lbl,l,r)=>'<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border)">'
+    +'<div style="font-size:14px;color:var(--text)">'+l+'</div>'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-size:10px;font-weight:700;letter-spacing:1.5px;color:var(--text3);text-transform:uppercase;min-width:52px;text-align:center">'+lbl+'</div>'
+    +'<div style="font-size:14px;color:var(--text);text-align:right">'+r+'</div></div>';
+  const tap=_cdmOppTap(o);
+  const side=(avHtml,name,gym,right,nameColor,attr)=>'<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:'+(right?'flex-end':'flex-start')+';text-align:'+(right?'right':'left')+'">'
+    +'<div'+(attr||'')+'>'+avHtml+'</div>'
+    +'<div'+(attr||'')+'><div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:17px;color:'+nameColor+';margin-top:6px;line-height:1.2">'+escHtml(name)+'</div></div>'
+    +'<div style="font-size:12px;color:var(--text2)">'+escHtml(gym||'')+'</div></div>';
+  return '<div style="margin-top:14px;max-width:560px">'
+    +'<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px">'
+      +side(_cdmMyAv(p,56),_cdmLabel(p),_cdmGym(s),false,'var(--text)','')
+      +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;color:var(--text3);padding-top:16px">VS</div>'
+      +side(_cdmOppAv(o,56),o.name||'',o.gym||'',true,tap?'var(--blue)':'var(--text)',tap)
+    +'</div>'
+    +row('Belt',beltL,beltR)
+    +row('Age',v(myAge),v(o.age))
+    +row('Height',v(prof.height_cm,' cm'),v(o.height_cm,' cm'))
+    +row('Weight',v(prof.weight_kg,' kg'),v(o.weight_kg,' kg'))
+  +'</div>';
+}
+// Compact row (m6 / m7): me VS opponent, one line.
+function _cdmCompact(p,f){
+  const o=f.opponent||{};
+  const s=_cdmLocal(p);
+  const tap=_cdmOppTap(o);
+  const sub=[o.gym||'',o.weight_kg!=null?o.weight_kg+' kg':''].filter(Boolean).join(' · ');
+  return '<div style="display:flex;align-items:center;gap:10px;margin-top:12px">'
+    +_cdmMyAv(p,36)
+    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(_cdmLabel(p))+'</div><div style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(_cdmGym(s))+'</div></div>'
+    +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;color:var(--text3);flex-shrink:0">VS</div>'
+    +'<div style="flex:1;min-width:0;text-align:right"'+tap+'><div style="font-size:14px;color:'+(tap?'var(--blue)':'var(--text)')+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(o.name||'')+'</div><div style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(sub)+'</div></div>'
+    +'<div'+tap+'>'+_cdmOppAv(o,36)+'</div>'
+  +'</div>';
+}
+function _cdmSignupBtn(evId,p,again){
+  const lbl=again?'Sign up again':(_cdmIsSelf(p)?'Sign up to fight':'Sign up '+_cdmName(p));
+  return '<button class="ev-btn is-comp" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();openCdmSignup(this.dataset.ev,this.dataset.sid)">'+escHtml(lbl)+'</button>';
+}
+
+// ── one render function per status ───────────────────────────────────────────
+// Each returns the person's ev-part ('' = no part). `solo`: the only person, whose
+// sign up button then sits in the shared acts row instead (m1, m7).
+const _CDM_STATE={
+  none(evId,p,st,solo){
+    if(!st.signups_open||solo)return '';
+    // p1: compact "not signed up" row for a kid (or self beside kids)
+    return '<div class="ev-part"><div style="display:flex;align-items:center;gap:10px">'+_cdmMyAv(p,32)
+      +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+escHtml(_cdmLabel(p))+'</div><div style="font-size:12px;color:var(--text2)">Not signed up</div></div>'
+      +_cdmSignupBtn(evId,p,false)+'</div></div>';
+  },
+  signed_up(evId,p){
+    const txt=_cdmIsSelf(p)?'You\'re signed up. A coach will match you and you\'ll get a notification.'
+      :_cdmName(p)+' is signed up. A coach will match '+_cdmName(p)+' and you\'ll get a notification.';
+    return '<div class="ev-part">'+_cdmHead(p)+_cdmLine(txt)+_cdmWaitRow(evId,p)+_cdmCant(evId,p)+'</div>';
+  },
+  opponent_found(evId,p){
+    const f=p.fight;
+    if(!f)return '<div class="ev-part">'+_cdmHead(p)+_cdmLine('A coach matched '+(_cdmIsSelf(p)?'you':_cdmName(p))+'.')+_cdmCant(evId,p)+'</div>';
+    if(_cdmUnanswered(f)){
+      const tag=_cdTag(_cdmIsSelf(p)?'CONFIRM YOUR FIGHT':'CONFIRM '+_cdmName(p).toUpperCase()+'\'S FIGHT','amber');
+      const txt=_cdmIsSelf(p)?'A coach matched you. Confirm so it goes on the fight card.'
+        :'A coach matched '+_cdmName(p)+'. Kids only fight kids.';
+      const busy=S.cdmBusy===f.fight_id;
+      return '<div class="ev-part">'+_cdmHead(p,tag)+_cdmLine(txt)+_cdmTale(p,f)
+        +'<div class="ev-acts"><button class="ev-btn is-comp is-on-comp" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();cdmConfirm(this.dataset.ev,this.dataset.sid)"'+(busy?' disabled':'')+'>'+(busy?'Confirming…':'Confirm')+'</button>'
+        +'<button class="ev-btn" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();openCdmCant(this.dataset.ev,this.dataset.sid)">Can\'t make it</button></div></div>';
+    }
+    const oFirst=_cdFirst(f.opponent&&f.opponent.name)||'your opponent';
+    return '<div class="ev-part">'+_cdmHead(p)+_cdmLine('You confirmed. Waiting for '+oFirst+'.')+_cdmCompact(p,f)+_cdmCant(evId,p)+'</div>';
+  },
+  confirmed(evId,p){
+    const f=p.fight;
+    const bits=[];
+    if(f&&f.bout_order!=null)bits.push('Fight '+f.bout_order);
+    if(f&&f.start_time)bits.push(_cdmTime(f.start_time));
+    bits.push(_cdmIsSelf(p)?'confirmed by both of you':'confirmed by both sides');
+    return '<div class="ev-part">'+_cdmHead(p)+_cdmLine(bits.join(' · '))+(f?_cdmCompact(p,f):'')+_cdmCant(evId,p)+'</div>';
+  },
+  // The RPC sends no fight (so no opponent name) once the fight is pulled out.
+  looking_again(evId,p){
+    const txt=_cdmIsSelf(p)?'Your opponent can\'t make it. A coach is finding you someone new.'
+      :_cdmName(p)+'\'s opponent can\'t make it. A coach is finding '+_cdmName(p)+' someone new.';
+    return '<div class="ev-part">'+_cdmHead(p,_cdTag('OPPONENT PULLED OUT','red'))+_cdmLine(txt)+_cdmWaitRow(evId,p)+_cdmCant(evId,p)+'</div>';
+  },
+  withdrawn(evId,p,st,solo){
+    const again=(st.signups_open&&!solo)?'<div class="ev-acts">'+_cdmSignupBtn(evId,p,true)+'</div>':'';
+    return '<div class="ev-part">'+_cdmHead(p)+_cdmLine(_cdmIsSelf(p)?'You pulled out.':_cdmName(p)+' pulled out.')+again+'</div>';
+  }
+};
+function _cdmStateHtml(evId,p,st,solo){
+  const fn=_CDM_STATE[p.status||'none'];
+  return fn?fn(evId,p,st,solo):'';
+}
+
+// The member block on an upcoming Challenge Day card. '' when the viewer acts for
+// nobody at these gyms (the caller then shows the usual participation block).
+// null while loading for staff (they see their coach block meanwhile).
+function _cdMemberHtml(e,me){
+  const id=e._dbId;
+  _cdmLoad(id,false);
+  const c=S.cdMy&&S.cdMy[id];
+  const d=c&&c.data;
+  if(!d){
+    if(c&&c.err)return '<div class="ev-part"><div style="font-size:13px;color:var(--text2)">Couldn\'t load Challenge Day. <button class="ev-more" data-ev="'+escAttr(id)+'" onclick="event.stopPropagation();_cdmRetry(this.dataset.ev)">Try again</button></div></div>';
+    if(isStaffOrOwner())return '';
+    const sk='<div class="ev-stat"><span class="skel" style="width:96px;height:11px"></span><div style="margin-top:8px"><span class="skel" style="width:120px;height:12px"></span></div></div>';
+    return '<div class="ev-part"><div class="ev-stats">'+sk+sk+'</div></div>';
+  }
+  const st=d.st||{};
+  const people=Array.isArray(st.people)?st.people:[];
+  if(!people.length)return '';
+  const solo=people.length===1?people[0]:null;
+  const parts=people.map(p=>_cdmStateHtml(id,p,st,!!solo)).join('');
+  // m4 / m5 / d1: one person with a fight to answer -> no stats part.
+  if(solo&&solo.status==='opponent_found'&&_cdmUnanswered(solo.fight))return parts;
+  // shared stats part: Fight card + Supporting (the Supporting stat and button are
+  // _evPartHtml's, same handlers).
+  const n=(d.card||[]).length;
+  const supporting=e.supporting||[];
+  const iSupp=supporting.includes(me);
+  const fc='<button class="ev-stat ev-grp" style="display:block" data-ev="'+escAttr(id)+'" onclick="event.stopPropagation();openCdmCard(this.dataset.ev)">'
+    +'<div class="ev-stat-k">Fight card · '+n+'</div>'
+    +'<div style="font-size:13px;color:'+(n?'var(--blue)':'var(--text3)')+'">'+(n?'See confirmed fights':'No confirmed fights yet')+'</div></button>';
+  const sp='<button class="ev-stat ev-grp" style="display:block" onclick="event.stopPropagation();openEvWho(\''+e.id+'\',\'supporting\')">'
+    +'<div class="ev-stat-k">Supporting · '+supporting.length+'</div>'
+    +(supporting.length?evFacePile(supporting):'<div style="font-size:13px;color:var(--text3)">No one yet</div>')+'</button>';
+  let primary='';
+  if(solo&&st.signups_open&&(!solo.status||solo.status==='withdrawn'))primary=_cdmSignupBtn(id,solo,solo.status==='withdrawn');
+  const acts=primary+'<button class="ev-btn'+(iSupp?' is-on-go':'')+'" onclick="toggleEv(\''+e.id+'\',\'supporting\')">'+(iSupp?'✓ Supporting':'Supporting')+'</button>';
+  return parts+'<div class="ev-part"><div class="ev-stats">'+fc+sp+'</div><div class="ev-acts">'+acts+'</div></div>';
+}
+
+// ── actions ──────────────────────────────────────────────────────────────────
+async function _cdmRpc(name,args){
+  const cli=initSupabase();
+  if(!cli){showSaveToast2('Connection issue. Please try again.','error');return null;}
+  let r;
+  try{r=await cli.rpc(name,args);}catch(err){r={error:err};}
+  if(!r||r.error){console.warn('[mybjj] '+name+':',r&&r.error);showSaveToast2(friendlyMutationError(r&&r.error),'error');return null;}
+  return r;
+}
+async function cdmConfirm(evId,sid){
+  const p=_cdmPerson(evId,sid);const f=p&&p.fight;
+  if(!p||!f||!p.entry_id||S.cdmBusy)return;
+  S.cdmBusy=f.fight_id;render();
+  const r=await _cdmRpc('challenge_respond',{p_fight:f.fight_id,p_entry:p.entry_id,p_response:'confirmed'});
+  if(r)await _cdmLoad(evId,true);
+  S.cdmBusy=null;render();
+  if(r)showSaveToast2(r.data==='confirmed'?'Confirmed. The fight is on the card.':'Confirmed.');
+}
+
+// ── dialogs: Sign up (m2 / p2), Can't make it (m5), Still waiting (m3b) ──────
+// .cov.cov-center.cov-w380 from rApp, like the 2B sheets.
+function closeCdmSheet(){if(S.cdmSheet&&S.cdmSheet.busy)return;S.cdmSheet=null;render();}
+function _cdmWrap(inner){
+  return '<div class="cov cov-center cov-w380" onclick="closeCdmSheet()" style="align-items:center;z-index:310"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'+inner+'</div></div>';
+}
+function _cdmBtns(cancelLbl,okHtml){
+  const busy=S.cdmSheet&&S.cdmSheet.busy;
+  return '<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeCdmSheet()"'+(busy?' disabled':'')+'>'+cancelLbl+'</button>'+okHtml+'</div>';
+}
+function rCdmSheet(){
+  const sh=S.cdmSheet;if(!sh)return '';
+  if(sh.kind==='signup')return _cdmWrap(_cdmSignupHtml());
+  if(sh.kind==='cant')return _cdmWrap(_cdmCantHtml());
+  if(sh.kind==='waiting')return _cdmWrap(_cdmWaitingHtml());
+  return '';
+}
+function openCdmSignup(evId,sid){if(!_cdmPerson(evId,sid))return;S.cdmSheet={kind:'signup',ev:evId,sid,busy:false};render();}
+function _cdmSignupHtml(){
+  const sh=S.cdmSheet;const p=_cdmPerson(sh.ev,sh.sid);if(!p)return '';
+  const self=_cdmIsSelf(p),nm=_cdmName(p);
+  const prof=p.profile||{};
+  const line=self?'Your opponent sees your belt, age, height and weight.'
+    :'Kids only fight kids. The other parent sees '+nm+'\'s belt, age, height and weight.';
+  const dob=prof.has_dob?'':'<div class="erow"><div class="elbl">Birthday</div><input id="cdm-dob" class="einput" type="date" max="'+escAttr(dk(TODAY))+'" placeholder="'+escAttr(self?'Add your birthday':'Add '+nm+'\'s birthday')+'" aria-label="Birthday"/></div>';
+  const lbl=self?'Sign up':'Sign up '+nm;
+  return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">'+escHtml(self?'Sign up to fight':'Sign up '+nm)+'</div>'
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+escHtml(line)+'</div>'
+    +'<div class="ef">'
+      +'<div class="erow"><div class="elbl">Weight</div><input id="cdm-w" class="einput" type="number" inputmode="numeric" min="10" max="250" step="1" placeholder="Add weight" value="'+escAttr(prof.weight_kg!=null?prof.weight_kg:'')+'"/></div>'
+      +'<div class="erow"><div class="elbl">Height</div><input id="cdm-h" class="einput" type="number" inputmode="numeric" min="80" max="230" step="1" placeholder="Optional" value="'+escAttr(prof.height_cm!=null?prof.height_cm:'')+'"/></div>'
+      +dob
+    +'</div>'
+    +'<div style="font-size:12px;color:var(--text3);line-height:1.5">'+escHtml(self?'Saved to your profile.':'Saved to '+nm+'\'s profile.')+'</div>'
+    +_cdmBtns('Cancel','<button class="bblue" style="flex:1" onclick="cdmSignup()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Signing up…':escHtml(lbl))+'</button>');
+}
+async function cdmSignup(){
+  const sh=S.cdmSheet;if(!sh||sh.busy)return;
+  const p=_cdmPerson(sh.ev,sh.sid);if(!p)return;
+  const w=_cdInt('cdm-w'),h=_cdInt('cdm-h');
+  if(w==null){showSaveToast2('Weight is required.','error');return;}
+  if(!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
+  const dobEl=document.getElementById('cdm-dob');
+  const dob=dobEl&&dobEl.value?String(dobEl.value).slice(0,10):null;
+  sh.busy=true;render();
+  const r=await _cdmRpc('challenge_sign_up',{p_event:sh.ev,p_student:p.student_id,p_weight_kg:w,p_height_cm:h,p_dob:dob});
+  if(S.cdmSheet===sh)sh.busy=false;
+  if(!r){render();return;}
+  // the RPC wrote these to the profile: keep the loaded copy in step
+  const s=_cdmLocal(p);
+  if(s){s.weightKg=w;if(h!=null)s.heightCm=h;if(dob&&!s.dob)s.dob=dob;}
+  if(S.cdmSheet===sh)S.cdmSheet=null;
+  await _cdmLoad(sh.ev,true);
+  render();
+  showSaveToast2(_cdmIsSelf(p)?'You\'re signed up.':_cdmName(p)+' is signed up.');
+}
+function openCdmCant(evId,sid){const p=_cdmPerson(evId,sid);if(!p||!p.entry_id)return;S.cdmSheet={kind:'cant',ev:evId,sid,busy:false};render();}
+function _cdmCantHtml(){
+  const sh=S.cdmSheet;const p=_cdmPerson(sh.ev,sh.sid);if(!p)return '';
+  const st=(_cdmData(sh.ev)||{}).st||{};
+  const f=p.fight;
+  const oFirst=f&&f.opponent?_cdFirst(f.opponent.name):'';
+  const txt=f?(oFirst||'Your opponent')+' goes back to the list and a coach finds a new opponent.'
+    :(_cdmIsSelf(p)?'You come off the sign up list.':_cdmName(p)+' comes off the sign up list.');
+  const pc=st.pullouts_close_on?String(st.pullouts_close_on).slice(0,10):null;
+  const late=!!(pc&&dk(TODAY)>pc);
+  return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">Can\'t make it?</div>'
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+escHtml(txt)+'</div>'
+    +(late?'<div style="background:var(--amber-bg);border:1px solid var(--amber-border);color:var(--amber-text);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;margin-bottom:12px">'+escHtml('Pull outs closed '+_dowDM(pc)+'. Your coach will see this as late.')+'</div>':'')
+    +'<div class="ef"><div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:2px">Reason</div><textarea id="cdm-reason" class="einput" dir="ltr" style="min-height:56px;text-align:left;direction:ltr;resize:vertical" placeholder="Optional. Only coaches see it."></textarea></div></div>'
+    +_cdmBtns('Back','<button style="flex:1;background:var(--red);color:#fff;border:none;border-radius:10px;padding:13px;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:15px;cursor:pointer'+(sh.busy?';opacity:.6':'')+'" onclick="cdmPullOut()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Working…':'Pull out')+'</button>');
+}
+async function cdmPullOut(){
+  const sh=S.cdmSheet;if(!sh||sh.busy)return;
+  const p=_cdmPerson(sh.ev,sh.sid);if(!p||!p.entry_id)return;
+  const reason=String((document.getElementById('cdm-reason')||{}).value||'').trim()||null;
+  const f=p.fight;
+  sh.busy=true;render();
+  const r=f&&f.fight_id
+    ?await _cdmRpc('challenge_respond',{p_fight:f.fight_id,p_entry:p.entry_id,p_response:'declined',p_reason:reason})
+    :await _cdmRpc('challenge_withdraw',{p_entry:p.entry_id,p_reason:reason});
+  if(S.cdmSheet===sh)sh.busy=false;
+  if(!r){render();return;}
+  if(S.cdmSheet===sh)S.cdmSheet=null;
+  await _cdmLoad(sh.ev,true);
+  render();
+  showSaveToast2(_cdmIsSelf(p)?'You pulled out.':_cdmName(p)+' pulled out.');
+}
+function openCdmWaiting(evId,prog){if(!_cdmWaitRows(evId,prog).length)return;S.cdmSheet={kind:'waiting',ev:evId,prog:prog==='kids'?'kids':'adult',busy:false};render();}
+// GUEST: challenge_unmatched has no is_guest; a gym that is none of our unit names
+// is a guest's (students' gym is their unit name, 191 challenge_entry_profile).
+function _cdmIsOurGym(g){const k=String(g||'').trim().toLowerCase();return !!k&&UNITS.some(u=>u&&String(u.name||'').trim().toLowerCase()===k);}
+function _cdmWaitingHtml(){
+  const sh=S.cdmSheet;const rows=_cdmWaitRows(sh.ev,sh.prog);
+  const list=rows.map((w,i)=>'<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;'+(i?'border-top:1px solid var(--border)':'')+'">'
+    +av(_cdIni(w.name),w.belt||'',30)
+    +'<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:6px;min-width:0"><span style="font-size:14px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(w.name||'')+'</span>'+(_cdmIsOurGym(w.gym)?'':_CD_GUEST())+'</div>'
+    +'<div style="font-size:12px;color:var(--text2)">'+escHtml([w.gym||'',w.belt?beltDef(w.belt,w.prog).label+' belt':''].filter(Boolean).join(' · '))+'</div></div></div>').join('');
+  return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">Still waiting · '+rows.length+'</div>'
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+(sh.prog==='kids'?'Kids':'Adults')+' signed up without an opponent yet. Coaches make every match.</div>'
+    +'<div class="card" style="padding:0;overflow:hidden;margin-bottom:0">'+list+'</div>'
+    +'<div style="display:flex;gap:10px;margin-top:16px"><button class="bblue" style="flex:1" onclick="closeCdmSheet()">Done</button></div>';
+}
+
+// ── Fight card page (m8): cov-page from rApp ─────────────────────────────────
+function openCdmCard(evId){if(!evId)return;S.cdmCard={ev:evId};_cdmLoad(evId,true);render();}
+function closeCdmCard(){S.cdmCard=null;render();}
+function rCdmCardPage(){
+  const pg=S.cdmCard;if(!pg)return '';
+  const e=_cdEvent(pg.ev);
+  const c=S.cdMy&&S.cdMy[pg.ev];
+  const d=c&&c.data;
+  const x='<button class="cpg-x" onclick="closeCdmCard()" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>';
+  let body;
+  if(!d){
+    body=(c&&c.err)
+      ?'<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:13px;color:var(--text2);margin-bottom:10px">Couldn\'t load the fight card.</div><button class="bsm" data-ev="'+escAttr(pg.ev)+'" onclick="_cdmRetry(this.dataset.ev)">Try again</button></div>'
+      :'<div class="card" style="padding:4px 16px">'+skelRows(4)+'</div>';
+  }else{
+    const st=d.st||{};
+    const gyms=(e&&e.unitDbIds||[]).map(u=>{const x=UNITS.find(y=>y&&y._dbId===u);return x&&x.name;}).filter(Boolean).join(', ');
+    const where=[e&&e._dateIso?_evLongDate(e._dateIso):'',gyms].filter(Boolean).join(' · ');
+    const pc=st.pullouts_close_on?String(st.pullouts_close_on).slice(0,10):(e&&e.pullsCloseOn)||null;
+    const intro='<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">'+escHtml(where)+(where?'<br>':'')
+      +escHtml('Confirmed fights only.'+(pc?' It can change until pull outs close on '+_dowDM(pc)+'.':''))+'</div>';
+    const rows=d.card||[];
+    if(!rows.length){
+      body=intro+'<div class="card" style="text-align:center;padding:24px 16px;font-size:13px;color:var(--text3)">No confirmed fights yet.</div>';
+    }else{
+      const main=rows.find(f=>f.billing==='main')||null;
+      const rest=rows.filter(f=>f!==main);
+      const sec=(lbl,list)=>list.length?'<div class="slbl">'+lbl+'</div><div class="card" style="padding:0;overflow:hidden">'+list.map((f,i)=>_cdmCardRow(pg.ev,f,i)).join('')+'</div>':'';
+      body=intro+(main?_cdmMainCard(pg.ev,main):'')
+        +sec('Adults',rest.filter(f=>f.prog!=='kids'))+sec('Kids',rest.filter(f=>f.prog==='kids'));
+    }
+  }
+  return '<div class="cov cov-page"><div class="csheet"><div class="cpg-head"><div class="cpg-title">Challenge Day · Fight card</div>'+x+'</div>'
+    +'<div class="cpg-body">'+body+'</div></div></div>';
+}
+// Which side of a card row is mine: the person whose live fight it is; the other
+// side's name is that fight's opponent name. null = not mine / can't tell.
+function _cdmMineSide(evId,f){
+  if(!f.is_mine)return null;
+  const p=_cdmPeople(evId).find(x=>x&&x.fight&&x.fight.fight_id===f.fight_id);
+  if(!p)return null;
+  const on=p.fight.opponent&&p.fight.opponent.name;
+  if(on&&f.b_name===on)return {side:'a',label:_cdmLabel(p)};
+  if(on&&f.a_name===on)return {side:'b',label:_cdmLabel(p)};
+  return null;
+}
+function _cdmCardSide(name,gym,belt,right,isMe,label){
+  const nm='<div style="font-size:14px;color:'+(isMe?'var(--blue)':'var(--text)')+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(isMe?label:name||'')+'</div>'
+    +'<div style="font-size:11px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(gym||'')+'</div>';
+  const a=av(_cdIni(name),belt||'',32);
+  return '<div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;'+(right?'justify-content:flex-end;text-align:right':'')+'">'
+    +(right?'<div style="min-width:0">'+nm+'</div>'+a:a+'<div style="min-width:0">'+nm+'</div>')+'</div>';
+}
+function _cdmCardRow(evId,f,i){
+  const mine=_cdmMineSide(evId,f);
+  const row='<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;'+(i?'border-top:1px solid var(--border);':'')+(f.is_mine?'background:var(--input-bg)':'')+'">'
+    +_cdmCardSide(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a',mine&&mine.label)
+    +'<div style="width:44px;flex-shrink:0;text-align:center"><div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:14px;color:var(--text)">'+escHtml(_cdmTime(f.start_time))+'</div><div style="font-family:\'Bebas Neue\',sans-serif;font-size:13px;color:var(--text3)">VS</div></div>'
+    +_cdmCardSide(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b',mine&&mine.label)
+  +'</div>';
+  const co=f.billing==='co_main'?'<div style="padding:0 14px 10px;margin-top:-6px;display:flex;justify-content:center;'+(f.is_mine?'background:var(--input-bg)':'')+'">'+_cdTag('CO-MAIN','blue')+'</div>':'';
+  return row+co;
+}
+function _cdmMainCard(evId,f){
+  const mine=_cdmMineSide(evId,f);
+  const side=(name,gym,belt,right,isMe)=>'<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:'+(right?'flex-end':'flex-start')+';text-align:'+(right?'right':'left')+'">'
+    +av(_cdIni(name),belt||'',56)
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:17px;color:'+(isMe?'var(--blue)':'var(--text)')+';margin-top:6px;line-height:1.2">'+escHtml(isMe?mine.label:name||'')+'</div>'
+    +'<div style="font-size:12px;color:var(--text2)">'+escHtml(gym||'')+'</div></div>';
+  const beltCell=(b,d,right)=>b?'<div style="display:flex;justify-content:'+(right?'flex-end':'flex-start')+'">'+_cdBelt(b,d,f.prog,true)+'</div>':'<span style="color:var(--text3)">—</span>';
+  return '<div class="card" style="margin-bottom:12px'+(f.is_mine?';background:var(--input-bg)':'')+'">'
+    +'<div class="ev-stat-k" style="color:var(--blue)">'+escHtml('Main event'+(f.start_time?' · '+_cdmTime(f.start_time):''))+'</div>'
+    +'<div style="display:flex;align-items:flex-start;gap:10px;margin:10px 0">'
+      +side(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a')
+      +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;color:var(--text3);padding-top:16px">VS</div>'
+      +side(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b')
+    +'</div>'
+    +'<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border)">'
+      +beltCell(f.a_belt,f.a_degree,false)
+      +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-size:10px;font-weight:700;letter-spacing:1.5px;color:var(--text3);text-transform:uppercase;min-width:52px;text-align:center">Belt</div>'
+      +beltCell(f.b_belt,f.b_degree,true)
+    +'</div></div>';
+}
+
+// Notification: a member's Challenge Day notification opens Programme > Events and
+// refetches every Challenge Day the app has loaded.
+function _cdmOpenFromNotif(){
+  S.inboxOpen=false;
+  S.tab='schedule';S.schedMode='events';
+  _cdmRefetchAll();
+  render();
+}
+
 // Batch event-facepile — full roster subview opened by tapping a
 // Competing / Supporting row on the event card. Same .sub open slide-
 // in pattern as rStuAttList; lives in the rSub() registry. The
@@ -15790,6 +16239,12 @@ function rEEdit(){
     +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'"'+_evCapAttrs(v.date)+' aria-label="Sign ups close" style="'+_dIn+'"/></div>'
     +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'"'+_evCapAttrs(v.date)+' aria-label="Pull outs close" style="'+_dIn+'"/></div>';
   const cdNote='<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Members can sign up until Sign ups close. Pull outs after Pull outs close are marked late.</div>';
+  // Challenge Day 2C (mock e1): "Tell members", Add only, off by default. Saving
+  // then calls challenge_announce once (saveEv). S.evTell holds it across re-renders.
+  const tellOn=!!S.evTell;
+  const tellRow=isNew?('<div class="erow ev-cdrow" style="align-items:center;'+cdShow+'"><div class="elbl">Tell members</div>'
+      +'<div style="flex:1;display:flex;justify-content:flex-end"><button type="button" id="ev-tell" role="switch" aria-checked="'+(tellOn?'true':'false')+'" aria-label="Tell members" onclick="_evTellToggle()" style="width:44px;height:26px;border-radius:13px;border:none;padding:3px;cursor:pointer;display:flex;align-items:center;justify-content:'+(tellOn?'flex-end':'flex-start')+';background:'+(tellOn?'var(--blue)':'var(--border2)')+';transition:background .15s"><span style="width:20px;height:20px;border-radius:50%;background:#fff;display:block;box-shadow:0 1px 3px rgba(0,0,0,.2)"></span></button></div></div>'):'';
+  const tellNote=isNew?'<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Sends a notification to every member of these gyms when you save. Parents get it for their kids.</div>':'';
   // Batch events-form-polish — Date is now a native calendar picker
   // (type=date), prefilled from the ISO column (events.date, NOT NULL).
   // Description textarea overrides .einput's text-align:right (a rule
@@ -15804,11 +16259,11 @@ function rEEdit(){
     +'<div class="cpg-body"><div class="ef">'
     +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(v.title)+'" placeholder="Event name"/></div>'
     +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" oninput="_evDateSync()" onchange="_evDateSync()" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
-    +typeRow+cdRows
+    +typeRow+cdRows+tellRow
     +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
     +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="https://... (optional)"/></div>'
     +'</div>'
-    +cdNote
+    +cdNote+tellNote
     +'</div><div class="cpg-foot">'
     +(!isNew?'<button class="bdel" onclick="delEv(\''+e.id+'\')">Delete</button>':'')
     +'<button class="bsm" onclick="closeEEdit()">Cancel</button><button class="bblue" onclick="saveEv()">Save</button></div></div></div>';
@@ -17518,7 +17973,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}${S.cdmCard?rCdmCardPage():''}${S.cdmSheet?rCdmSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -25810,9 +26265,10 @@ function openNotif(id){
     if(_lbVisible()){openLeaderboard();return;}
     render();return;
   }
-  // Challenge Day 2B: a pull out (staff) opens Matchmaking on Sign ups. The
-  // member-side challenge_* types stay as they are (Phase 2C).
+  // Challenge Day 2B: a pull out (staff) opens Matchmaking on Sign ups.
   if(t==='challenge_pull_out'&&isStaffOrOwner()){_cdOpenFromNotif(md.event_id||null);return;}
+  // Challenge Day 2C: the member types open Programme > Events and refetch.
+  if(t==='challenge_open'||t==='challenge_opponent_found'||t==='challenge_looking_again'||t==='challenge_fight_confirmed'){_cdmOpenFromNotif();return;}
   // admin_message and any unknown type: just close the inbox so the
   // user returns to whatever they were doing. Mark-as-read already ran.
   S.inboxOpen=false;render();
@@ -28922,9 +29378,9 @@ async function toggleEv(id,intent){
 }
 // S.evGymSel: the editor's Gyms (unit _dbIds). New event: every active unit;
 // editing: the event's own unitDbIds (active units only, the ones the dialog lists).
-function openAddEv(){S.addEv=true;S.editEv=null;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
+function openAddEv(){S.addEv=true;S.editEv=null;S.evTell=false;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
 function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
-function closeEEdit(){S.editEv=null;S.addEv=false;S.evGymSel=null;S.evGymDlg=null;render();}
+function closeEEdit(){S.editEv=null;S.addEv=false;S.evTell=false;S.evGymSel=null;S.evGymDlg=null;render();}
 // The deadline pickers stop at the event day and mark it with a dot (mock p2).
 function _evCapAttrs(d){return d?' max="'+escAttr(d)+'" data-fx-mark="'+escAttr(d)+'" data-fx-hint="'+escAttr('On or before the event, '+_dowDM(d)+'.')+'"':'';}
 function _evDateSync(){
@@ -28970,6 +29426,14 @@ function rEvGymDlg(){
 }
 // Challenge Day 2B — the editor's type switch shows/hides the Challenge Day rows
 // in place (no render: what was typed in Title/Date/Description survives).
+// Challenge Day 2C: the Tell members switch. Paints in place (no re-render).
+function _evTellToggle(){
+  S.evTell=!S.evTell;
+  const b=document.getElementById('ev-tell');if(!b)return;
+  b.setAttribute('aria-checked',S.evTell?'true':'false');
+  b.style.background=S.evTell?'var(--blue)':'var(--border2)';
+  b.style.justifyContent=S.evTell?'flex-end':'flex-start';
+}
 function _evTypeChanged(v){
   const show=v==='challenge_day';
   document.querySelectorAll('.ev-cdrow').forEach(el=>{el.style.display=show?'':'none';});
@@ -29051,6 +29515,21 @@ async function saveEv(){
       return;
     }
     EVENTS.push(_evRowToLocal(r.data));
+    // Challenge Day 2C: "Tell members" -> challenge_announce, once, after the save.
+    // Its failure never undoes the save: the event stays and the error is a toast.
+    if(isCD&&S.evTell&&r.data.id){
+      closeEEdit();
+      let a;
+      try{a=await cli.rpc('challenge_announce',{p_event:r.data.id});}catch(err){a={error:err};}
+      if(!a||a.error){
+        console.warn('[mybjj] challenge_announce:',a&&a.error);
+        showSaveToast2('Event saved, but members weren\'t told: '+friendlyMutationError(a&&a.error),'error',6000);
+        return;
+      }
+      const k=Number(a.data)||0;
+      showSaveToast2('Event saved. '+k+(k===1?' person notified.':' people notified.'));
+      return;
+    }
   } else if(S.editEv){
     const dbId=S.editEv._dbId;
     if(!dbId){showSaveToast2("Couldn't save event",'error');return;}
