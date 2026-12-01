@@ -734,9 +734,6 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
 .ctag-ends{background:var(--amber-bg);color:var(--amber-text);border:1px solid var(--amber-border)}
 .ctag-ended{background:var(--input-bg);color:var(--text2);border:1px solid var(--border)}
 .citem.cended{opacity:.6;box-shadow:none;background:transparent;border-style:dashed}
-/* Challenge Day 2B: Gyms toggles in the event editor */
-.ev-gym{background:var(--input-bg);color:var(--text3);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.5px;cursor:pointer}
-.ev-gym.on{background:var(--blue-tint);color:var(--blue);border-color:var(--blue-mid)}
 /* Challenge Day 2B: Matchmaking. Phone: one column, the .rsw tabs pick it.
    Desktop (>=900, below): both columns, no tabs. Footer: Send only, full width. */
 .cd-col:not(.on){display:none}
@@ -798,7 +795,7 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
 .cpg-title{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:18px;color:var(--text);flex:1;min-width:0}
 .cpg-x{width:36px;height:36px;border-radius:50%;background:var(--input-bg);border:1px solid var(--border);color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0}
 .cpg-body{flex:1;min-height:0;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch}
-.cpg-foot{display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--border);flex-shrink:0}
+.cpg-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px;border-top:1px solid var(--border);flex-shrink:0}
 .cpg-foot>button{padding:12px 18px;border-radius:10px;font-size:14px;min-width:92px}
 .cpg-foot>.bdel{margin-right:auto}
 .cpg-foot>.bblue{width:auto}
@@ -15673,45 +15670,51 @@ function _cdOpenFromNotif(evDbId){
 function rEEdit(){
   const isNew=!S.editEv;
   const e=S.editEv||{title:'',_dateIso:'',type:'competition',desc:'',link:''};
+  // The form's values: what is typed now (read from the live form before this
+  // render replaces it), else the event. So ANY re-render (the Gyms dialog
+  // opening, ticking, closing) keeps Title, Date, Type, Description, Link and
+  // both deadlines as typed. saveEv still reads the DOM at save time.
+  const v=_evFormSnap()||{title:e.title||'',date:e._dateIso||'',type:e.type,desc:e.desc||'',link:e.link||'',sclose:e.signupsCloseOn||'',pclose:e.pullsCloseOn||''};
   // Challenge Day 2B: 'challenge_day' is offered on ADD only. Editing one keeps
   // the type fixed (label + hidden #ev-type, so saveEv reads it the same way);
   // editing any other type never offers it.
   const isCD=!isNew&&e.type==='challenge_day';
   const typeOpts=[['competition','Competition'],['social','Social']].concat(isNew?[['challenge_day','Challenge Day']]:[])
-    .map(([v,l])=>'<option value="'+v+'"'+(e.type===v?' selected':'')+'>'+l+'</option>').join('');
+    .map(([k,l])=>'<option value="'+k+'"'+(v.type===k?' selected':'')+'>'+l+'</option>').join('');
   const typeRow=isCD
     ?'<div class="erow"><div class="elbl">Type</div><div class="einput" style="flex:1;text-align:right;color:var(--text)">Challenge Day</div><input type="hidden" id="ev-type" value="challenge_day"/></div>'
     :'<div class="erow"><div class="elbl">Type</div><select class="esel" id="ev-type" onchange="_evTypeChanged(this.value)">'+typeOpts+'</select></div>';
   // Gyms / Sign ups close / Pull outs close: in the DOM always, shown only for
   // Challenge Day (_evTypeChanged flips display, no re-render, typed values stay).
-  const cdShow=(e.type==='challenge_day')?'':'display:none';
-  const _chosen=(e.unitDbIds&&e.unitDbIds.length)?e.unitDbIds:null;
-  const gymChips=UNITS.filter(u=>u&&u.active&&u._dbId).map(u=>{
-    const on=_chosen?_chosen.includes(u._dbId):true;   // all on by default
-    return '<button type="button" class="ev-gym'+(on?' on':'')+'" data-uid="'+escAttr(u._dbId)+'" aria-pressed="'+(on?'true':'false')+'" onclick="_evGymToggle(this)">'+escHtml(u.name)+'</button>';
-  }).join('');
+  const cdShow=(v.type==='challenge_day')?'':'display:none';
+  // Gyms: a row that opens the checklist dialog (rEvGymDlg). The choice lives in
+  // S.evGymSel (set when the editor opens), not in the DOM.
+  const gymNames=_evGymUnits(S.evGymSel).map(u=>u.name);
+  const gymVal=gymNames.length?escHtml(gymNames.join(', ')):'<span style="color:var(--text3)">Pick gyms</span>';
   const _dIn='flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none';
-  const cdRows='<div class="erow ev-cdrow" style="align-items:flex-start;'+cdShow+'"><div class="elbl" style="padding-top:6px">Gyms</div><div id="ev-gyms" style="flex:1;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end">'+gymChips+'</div></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(e.signupsCloseOn||'')+'" aria-label="Sign ups close" style="'+_dIn+'"/></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(e.pullsCloseOn||'')+'" aria-label="Pull outs close" style="'+_dIn+'"/></div>';
+  const cdRows='<div class="erow ev-cdrow" id="ev-gyms-row" role="button" tabindex="0" onclick="openEvGyms()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openEvGyms();}" style="cursor:pointer;'+cdShow+'"><div class="elbl">Gyms</div>'
+      +'<div style="flex:1;display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:14px;color:var(--text);min-height:28px;text-align:right">'+gymVal
+      +'<span style="color:var(--text3);display:inline-flex;flex-shrink:0"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></div></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'" aria-label="Sign ups close" style="'+_dIn+'"/></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'" aria-label="Pull outs close" style="'+_dIn+'"/></div>';
   const cdNote='<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Members can sign up until Sign ups close. Pull outs after Pull outs close are marked late.</div>';
   // Batch events-form-polish — Date is now a native calendar picker
   // (type=date), prefilled from the ISO column (events.date, NOT NULL).
   // Description textarea overrides .einput's text-align:right (a rule
   // designed for the single-line value-on-the-right form layout) so
   // multi-line typing flows LTR.
-  const dateVal=e._dateIso||'';
+  const dateVal=escAttr(v.date);
   // .cov-page (see CSS): a short form like rEditMeModal, so a modal on desktop
   // at the default 480 and the same full-screen page on the phone. Mounted at
   // the #app level from rApp (not inside .content) so .cov's inset:0 covers the
   // viewport, as rCEdit's does. No backdrop dismiss: unsaved edits.
   return '<div class="cov cov-page"><div class="csheet"><div class="cpg-head"><div class="cpg-title">'+(isNew?'Add event':'Edit event')+'</div><button class="cpg-x" onclick="closeEEdit()" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>'
     +'<div class="cpg-body"><div class="ef">'
-    +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(e.title)+'" placeholder="Event name"/></div>'
+    +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(v.title)+'" placeholder="Event name"/></div>'
     +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
     +typeRow+cdRows
-    +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(e.desc)+'</textarea></div>'
-    +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+(e.link||'')+'" placeholder="https://... (optional)"/></div>'
+    +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
+    +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="https://... (optional)"/></div>'
     +'</div>'
     +cdNote
     +'</div><div class="cpg-foot">'
@@ -17423,7 +17426,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -28422,20 +28425,51 @@ async function toggleEv(id,intent){
   }
   render();
 }
-function openAddEv(){S.addEv=true;S.editEv=null;render();}
-function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;render();}
-function closeEEdit(){S.editEv=null;S.addEv=false;render();}
+// S.evGymSel: the editor's Gyms (unit _dbIds). New event: every active unit;
+// editing: the event's own unitDbIds (active units only, the ones the dialog lists).
+function openAddEv(){S.addEv=true;S.editEv=null;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
+function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
+function closeEEdit(){S.editEv=null;S.addEv=false;S.evGymSel=null;S.evGymDlg=null;render();}
+// Active units, in UNITS order; ids=null -> all of them.
+function _evGymUnits(ids){return UNITS.filter(u=>u&&u.active&&u._dbId&&(!ids||ids.includes(u._dbId)));}
+// What is typed in the open event form, or null when it isn't on screen.
+function _evFormSnap(){
+  const t=document.getElementById('ev-title');if(!t)return null;
+  const val=id=>{const el=document.getElementById(id);return el?String(el.value||''):'';};
+  return {title:val('ev-title'),date:val('ev-date'),type:val('ev-type')||'competition',desc:val('ev-desc'),link:val('ev-link'),sclose:val('ev-sclose'),pclose:val('ev-pclose')};
+}
+// Gyms checklist (mock p3 / d2). Works on a copy: Done writes it back, Cancel drops it.
+function openEvGyms(){S.evGymDlg={ids:(S.evGymSel||[]).slice()};render();}
+function closeEvGyms(){S.evGymDlg=null;render();}
+function toggleEvGym(uid){const d=S.evGymDlg;if(!d||!uid)return;const i=d.ids.indexOf(uid);if(i>=0)d.ids.splice(i,1);else d.ids.push(uid);render();}
+function doneEvGyms(){const d=S.evGymDlg;if(!d||!d.ids.length)return;S.evGymSel=_evGymUnits(d.ids).map(u=>u._dbId);S.evGymDlg=null;render();}
+function rEvGymDlg(){
+  const d=S.evGymDlg;if(!d)return '';
+  const rows=_evGymUnits(null).map((u,i)=>{
+    const on=d.ids.includes(u._dbId);
+    const box=on
+      ?'<span style="width:22px;height:22px;border-radius:6px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;background:var(--blue)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>'
+      :'<span style="width:22px;height:22px;border-radius:6px;flex-shrink:0;display:inline-flex;box-sizing:border-box;background:var(--surface);border:1.5px solid var(--border2)"></span>';
+    return '<div role="checkbox" aria-checked="'+(on?'true':'false')+'" tabindex="0" data-uid="'+escAttr(u._dbId)+'" onclick="toggleEvGym(this.dataset.uid)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();toggleEvGym(this.dataset.uid);}" style="display:flex;align-items:center;gap:12px;padding:13px 14px;cursor:pointer;'+(i?'border-top:1px solid var(--border)':'')+'">'
+      +box+'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+escHtml(u.name)+'</div>'
+      +(u.city?'<div style="font-size:12px;color:var(--text3)">'+escHtml(u.city)+'</div>':'')+'</div></div>';
+  }).join('');
+  const none=!d.ids.length;
+  return '<div class="cov cov-center cov-w380" onclick="closeEvGyms()" style="align-items:center;z-index:310"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px">'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:12px">Gyms</div>'
+    +'<div class="card" style="padding:0;overflow:hidden">'+rows+'</div>'
+    +'<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px">Members of these gyms see the event and can sign up.</div>'
+    +'<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeEvGyms()">Cancel</button>'
+    +'<button class="bblue" style="flex:1'+(none?';opacity:.5;cursor:default':'')+'" onclick="doneEvGyms()"'+(none?' disabled':'')+'>Done</button></div>'
+  +'</div></div>';
+}
 // Challenge Day 2B — the editor's type switch shows/hides the Challenge Day rows
 // in place (no render: what was typed in Title/Date/Description survives).
 function _evTypeChanged(v){
   const show=v==='challenge_day';
   document.querySelectorAll('.ev-cdrow').forEach(el=>{el.style.display=show?'':'none';});
 }
-function _evGymToggle(btn){
-  if(!btn)return;
-  const on=!btn.classList.contains('on');
-  btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',on?'true':'false');
-}
+
 // Batch events-persist — saveEv writes to public.events (was local-only,
 // changes evaporated on refresh). Column mapping:
 //   form title  → events.title
@@ -28476,8 +28510,7 @@ async function saveEv(){
     pClose=(document.getElementById('ev-pclose')||{}).value||'';
     if(!sClose||!pClose){showSaveToast2('Challenge Day needs both dates: Sign ups close and Pull outs close.','error',5000);return;}
     if(sClose>dateIso||pClose>dateIso){showSaveToast2('Sign ups close and Pull outs close must be on or before the event date.','error',5000);return;}
-    const ids=[...document.querySelectorAll('#ev-gyms .ev-gym.on')].map(b=>b.getAttribute('data-uid')).filter(Boolean);
-    cdGyms=UNITS.filter(u=>u&&u._dbId&&ids.includes(u._dbId));
+    cdGyms=_evGymUnits(S.evGymSel||[]);   // the Gyms dialog's choice
     if(!cdGyms.length){showSaveToast2('Pick at least one gym.','error');return;}
   }
   const cli=initSupabase();
