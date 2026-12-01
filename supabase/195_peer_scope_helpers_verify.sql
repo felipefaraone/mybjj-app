@@ -11,6 +11,7 @@
 \set ON_ERROR_STOP 1
 
 begin;
+set local statement_timeout = 0;
 
 create temp table v195 (n serial, line text);
 create function pg_temp.ok(p_line text) returns void language plpgsql as $f$
@@ -76,7 +77,7 @@ declare
   st uuid; st_email text; st_sid uuid; st_unit uuid;
   jo uuid; jo_email text;
   pe uuid; pe_email text;
-  hidden uuid; other_unit uuid;
+  hidden uuid; hidden_adult uuid; other_unit uuid;
   v text; v_exp bigint; r record;
   forbidden text[] := array['email', 'phone', 'date_of_birth', 'weight_kg', 'height_cm', 'gender', 'notes',
     'medical_notes', 'feedback', 'journey', 'emergency_contact_name', 'emergency_contact_phone',
@@ -90,19 +91,20 @@ begin
   -- 0. objects, definer, search_path, grants -------------------------------------
   for r in select p.oid::regprocedure::text as f, p.prosecdef, p.proconfig from pg_proc p
             where p.oid in ('public._student_scope(uuid)'::regprocedure, 'public.member_peers()'::regprocedure,
+                            'public._my_student_ids()'::regprocedure, 'public._visible_adults(boolean)'::regprocedure,
                             'public.get_class_history(uuid)'::regprocedure) loop
     if not r.prosecdef or not coalesce('search_path=public, pg_temp' = any (r.proconfig), false) then
       raise exception 'FAIL 0: % definer=% config=%', r.f, r.prosecdef, r.proconfig;
     end if;
   end loop;
-  perform pg_temp.ok('PASS 0a _student_scope, member_peers, get_class_history: SECURITY DEFINER, search_path pinned');
-  if has_function_privilege('anon', 'public._student_scope(uuid)', 'execute')
-     or has_function_privilege('anon', 'public.member_peers()', 'execute')
-     or not has_function_privilege('authenticated', 'public._student_scope(uuid)', 'execute')
-     or not has_function_privilege('authenticated', 'public.member_peers()', 'execute') then
-    raise exception 'FAIL 0b: grants not as specified';
-  end if;
-  perform pg_temp.ok('PASS 0b EXECUTE: authenticated yes, anon no, on both helpers');
+  perform pg_temp.ok('PASS 0a _student_scope, _my_student_ids, _visible_adults, member_peers, get_class_history: SECURITY DEFINER, search_path pinned');
+  for r in select x.f from unnest(array['public._student_scope(uuid)', 'public._my_student_ids()',
+                                        'public._visible_adults(boolean)', 'public.member_peers()']) x(f) loop
+    if has_function_privilege('anon', r.f, 'execute') or not has_function_privilege('authenticated', r.f, 'execute') then
+      raise exception 'FAIL 0b: grants on % not as specified', r.f;
+    end if;
+  end loop;
+  perform pg_temp.ok('PASS 0b EXECUTE: authenticated yes, anon no, on all four helpers');
   if pg_get_function_result('public._student_scope(uuid)'::regprocedure)
      <> 'TABLE(unit_id uuid, prog text, active boolean, is_mine boolean)' then
     raise exception 'FAIL 0c: _student_scope returns %', pg_get_function_result('public._student_scope(uuid)'::regprocedure);
@@ -120,12 +122,12 @@ begin
              ('wall_reactions', 'wall_reactions_select_member', '{public}')) x(t, n, roles) loop
     if not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = r.t
                      and p.policyname = r.n and p.cmd = 'SELECT' and p.permissive = 'PERMISSIVE'
-                     and p.roles::text = r.roles and p.qual like '%_student_scope%'
+                     and p.roles::text = r.roles and p.qual like '%_visible_adults%'
                      and p.qual !~ 'FROM\s+students\M' and p.qual !~ 'JOIN\s+students\M') then
       raise exception 'FAIL 0e: policy %.%', r.t, r.n;
     end if;
   end loop;
-  perform pg_temp.ok('PASS 0e 4 policies: same name/cmd/roles as the snapshot, read _student_scope, not students');
+  perform pg_temp.ok('PASS 0e 4 policies: same name/cmd/roles as the snapshot, read the 195 helpers, not students');
 
   -- people --------------------------------------------------------------------
   -- anchor: 38109e98-… is a public.users.id; st_sid is that user's students row
@@ -146,6 +148,13 @@ begin
    where s.prog = 'kids' and s.unit_id is distinct from public.current_unit()
      and s.user_id is distinct from st and s.parent_user_id is distinct from st
      and not (s.id = any (public.guardian_student_ids()))
+   order by s.id limit 1;
+  -- an adult the anchor cannot see: another unit, not theirs, no guardianship
+  select s.id into hidden_adult from public.students s
+   where s.prog = 'adult' and s.unit_id is distinct from public.current_unit()
+     and s.user_id is distinct from st and s.parent_user_id is distinct from st
+     and not (s.id = any (public.guardian_student_ids()))
+     and not public.is_admin() and not public.is_staff()
    order by s.id limit 1;
   select count(*) into v_exp from public.students s
    where public.current_status() = 'approved' and public.is_adult_peer_here()
@@ -212,6 +221,30 @@ begin
   end if;
   v := pg_temp.as_val(jo, jo_email, format('select jsonb_typeof(public.get_class_history(%L))', st_sid));
   perform pg_temp.ok('INFO 3e John: class history of the anchor student -> ' || v || ' (array when the anchor is in John''s current unit)');
+
+  -- 5. id-set helpers -------------------------------------------------------------
+  v := pg_temp.as_val(st, st_email, format('select (%L::uuid in (select * from public._my_student_ids()))::text', st_sid));
+  perform pg_temp.expect('5a student: _my_student_ids contains own students row', v, 'true');
+  v := pg_temp.as_val(st, st_email, 'select count(*)::text from public._visible_adults(false)');
+  if v_exp > 0 then
+    perform pg_temp.expect('5b approved adult peer: _visible_adults(false) = every adult of the unit (= member_peers)', v, v_exp::text);
+  else
+    perform pg_temp.ok('INFO 5b _visible_adults(false) as anchor -> ' || v);
+  end if;
+  if hidden is not null then
+    v := pg_temp.as_val(st, st_email, format('select (%L::uuid in (select id from public._visible_adults(false)) or %L::uuid in (select * from public._my_student_ids()))::text', hidden, hidden));
+    perform pg_temp.expect('5c student: a hidden kid is in neither id set', v, 'false');
+  end if;
+  if hidden_adult is not null then
+    v := pg_temp.as_val(st, st_email, format('select (%L::uuid in (select id from public._visible_adults(true)))::text', hidden_adult));
+    perform pg_temp.expect('5f student: _visible_adults(true) does not widen (adult of another unit absent)', v, 'false');
+    v := pg_temp.as_val(st, st_email, format('select count(*)::text from public._student_scope(%L)', hidden_adult));
+    perform pg_temp.expect('5g student: _student_scope(adult of another unit) = no row', v, '0');
+  else
+    perform pg_temp.ok('SKIP 5f/5g no adult of another unit hidden from the anchor');
+  end if;
+  perform pg_temp.expect_like('5d anon: _my_student_ids denied', pg_temp.as_anon('select count(*)::text from public._my_student_ids()'), 'ERR 42501 %');
+  perform pg_temp.expect_like('5e anon: _visible_adults denied', pg_temp.as_anon('select count(*)::text from public._visible_adults(false)'), 'ERR 42501 %');
 
   -- 4. the policies still answer --------------------------------------------------
   foreach v in array array['attendance', 'promotions', 'wall_reactions', 'students'] loop

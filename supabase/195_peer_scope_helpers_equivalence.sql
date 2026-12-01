@@ -17,7 +17,9 @@
 --   students, attendance, promotions, wall_reactions: count + md5 of ordered ids
 --   get_class_history for up to 30 students visible to the persona (md5; ERR:<sqlstate>)
 --   member_peers() (NEW only) vs the adult-peer rows the peer branch shows today
--- Output: one line per check. FAIL = not equivalent. DIFF = get_class_history
+-- Output: one line per check. PERF = OLD/NEW ms per table (count(*) as the
+-- persona). WARN = attendance or promotions NEW > OLD x1.10 (and > 5 ms more);
+-- WARN is not FAIL. FAIL = not equivalent. DIFF = get_class_history
 -- changed ONLY because OLD hid rows from the caller through RLS (finding D):
 -- attendance in another unit for staff, or promotions a non-'student' role could
 -- not read. Those are listed, not failed. Last line: ALL EQUIVALENT, or an error.
@@ -26,6 +28,7 @@
 \set ON_ERROR_STOP 1
 
 begin;
+set local statement_timeout = 0;
 
 create temp table e195_persona (tag text primary key, uid uuid not null, email text, role text, status text);
 create temp table e195_unit (id uuid primary key, name text);
@@ -189,7 +192,7 @@ select pg_temp.measure('NEW');
 -- compare ------------------------------------------------------------------------
 do $$
 declare
-  p record; u record; r record; v_line text; v_att_all bigint; v_pro_all bigint;
+  p record; u record; r record; v_line text; v_perf text; v_warn text; v_att_all bigint; v_pro_all bigint;
   v_att_vis bigint; v_pro_vis bigint; n_gch integer := 0; n_diff integer := 0; v_why text;
 begin
   perform pg_temp.say('== personas');
@@ -203,7 +206,7 @@ begin
   perform pg_temp.say('== tables (count, md5 of ordered ids), OLD vs NEW');
   for p in select * from e195_persona order by tag loop
     for u in select * from e195_unit order by name loop
-      v_line := '';
+      v_line := ''; v_perf := ''; v_warn := '';
       for r in select o.metric, o.val as ov, n.val as nv, o.ms as oms, n.ms as nms
                  from e195_res o join e195_res n using (tag, unit_id, metric)
                 where o.phase = 'OLD' and n.phase = 'NEW' and o.tag = p.tag and o.unit_id = u.id
@@ -211,10 +214,18 @@ begin
         if r.ov is distinct from r.nv then
           perform pg_temp.say(format('FAIL %s @%s %s OLD=%s NEW=%s', p.tag, u.name, r.metric, r.ov, r.nv));
         end if;
-        v_line := v_line || format(' %s=%s (%s/%s ms)', substr(r.metric, 5), split_part(r.ov, ' ', 1), r.oms, r.nms);
+        v_line := v_line || format(' %s=%s', substr(r.metric, 5), split_part(r.ov, ' ', 1));
+        v_perf := v_perf || format(' %s %s/%s', substr(r.metric, 5), r.oms, r.nms);
+        if substr(r.metric, 5) in ('attendance', 'promotions') and r.nms > r.oms * 1.10 and r.nms - r.oms > 5 then
+          v_warn := v_warn || format(' %s %s -> %s ms', substr(r.metric, 5), r.oms, r.nms);
+        end if;
       end loop;
       perform pg_temp.say(format('PASS %s @%s current_unit=%s:%s', p.tag, u.name,
         (select val from e195_res where phase = 'OLD' and tag = p.tag and unit_id = u.id and metric = 'current_unit'), v_line));
+      perform pg_temp.say(format('PERF %s @%s OLD/NEW ms:%s', p.tag, u.name, v_perf));
+      if v_warn <> '' then
+        perform pg_temp.say(format('WARN %s @%s NEW slower than OLD x1.10:%s', p.tag, u.name, v_warn));
+      end if;
     end loop;
   end loop;
 

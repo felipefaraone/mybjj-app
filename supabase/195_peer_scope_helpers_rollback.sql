@@ -3,7 +3,8 @@
 -- Restores the 2026-12-02 production state (supabase/snapshots/2026-12-02_fase0_prod.sql):
 -- the four policies with their snapshot text, name, cmd and roles, and
 -- get_class_history as SECURITY INVOKER with the snapshot body (no search_path).
--- Then drops _student_scope and member_peers. Nothing else.
+-- Then drops _student_scope, _my_student_ids, _visible_adults and
+-- member_peers. Nothing else.
 -- Order matters: the policies and get_class_history stop referencing
 -- _student_scope before it is dropped.
 
@@ -174,6 +175,8 @@ end;
 $function$;
 
 drop function if exists public.member_peers();
+drop function if exists public._visible_adults(boolean);
+drop function if exists public._my_student_ids();
 drop function if exists public._student_scope(uuid);
 
 do $$
@@ -182,8 +185,9 @@ begin
      or (select proconfig from pg_proc where oid = 'public.get_class_history(uuid)'::regprocedure) is not null then
     raise exception '195 rollback: get_class_history is not back to invoker / no search_path';
   end if;
-  if exists (select 1 from pg_policies where schemaname = 'public' and qual like '%_student_scope%') then
-    raise exception '195 rollback: a policy still references _student_scope';
+  if exists (select 1 from pg_policies where schemaname = 'public'
+              and (qual like '%_student_scope%' or qual like '%_visible_adults%' or qual like '%_my_student_ids%')) then
+    raise exception '195 rollback: a policy still references a 195 helper';
   end if;
   raise notice '195 rolled back to the 2026-12-02 snapshot';
 end $$;

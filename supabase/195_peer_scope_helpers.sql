@@ -13,14 +13,24 @@
 --      students_select predicate AS IT IS TODAY (adult-peer branch included,
 --      written out here so Phase C can drop it from the policy without changing
 --      this helper); no row otherwise.
+--   A2. Two once-per-query id sets (SECURITY DEFINER, same visibility as A):
+--      public._my_student_ids(): the caller's own and parent-linked students.
+--      public._visible_adults(p_all_units): adults the caller can see under the
+--        2026-12-02 students_select predicate, with active; false = current
+--        unit only, true = every unit (owner branch of the wall policies).
+--      Policies use them as uncorrelated IN (select ...): evaluated once per
+--      query and probed as a hash, instead of one definer call per row.
 --   B. The four policies that read public.students inside an EXISTS (and so
---      depended on students RLS, peer branch included) now read
---      _student_scope instead. Each predicate is logically identical to the
---      snapshot: same gates, same order, same name, cmd and roles.
+--      depended on students RLS, peer branch included) now read the helpers
+--      instead, and every caller-constant function is an initplan (select f()).
+--      Each predicate is logically identical to the snapshot (proof above each
+--      policy); same name, cmd and roles.
 --        attendance.attendance_select
 --        promotions.promotions_select_adult_peer   (roles {authenticated}, per the snapshot)
---        wall_reactions.wall_reactions_select       (join to promotions kept)
+--        wall_reactions.wall_reactions_select       (promotions still read under the caller's RLS)
 --        wall_reactions.wall_reactions_select_member
+--      No policy calls a helper per row; _student_scope is used only by
+--      get_class_history's gate (once per call).
 --   C. public.member_peers(): the read path Phase B will use for other adult
 --      members. Gate: caller approved AND is_adult_peer_here(). Rows: adult
 --      students of current_unit() (the peer branch's row set; no active filter,
@@ -73,7 +83,7 @@ begin
     if v_norm is null then
       raise exception '195 preflight: policy % (SELECT, PERMISSIVE) is missing', r.key;
     end if;
-    if v_norm like '%_student_scope%' then
+    if v_norm like '%_student_scope%' or v_norm like '%_visible_adults%' then
       raise notice '195 preflight: % already reads _student_scope (re-run)', r.key;
     elsif v_norm <> regexp_replace(r.txt, '\s+', ' ', 'g') then
       raise exception '195 preflight: policy % differs from the 2026-12-02 snapshot: %', r.key, v_norm;
@@ -144,6 +154,60 @@ comment on function public._student_scope(uuid) is
 revoke all on function public._student_scope(uuid) from public, anon;
 grant execute on function public._student_scope(uuid) to authenticated;
 
+-- A2. once-per-query id sets ----------------------------------------------------
+-- _my_student_ids: students where user_id = auth.uid() OR parent_user_id = auth.uid().
+-- Every such row is visible under students_select (its 3rd and 4th branches).
+create or replace function public._my_student_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select s.id
+    from public.students s
+   where s.user_id = auth.uid() or s.parent_user_id = auth.uid()
+$$;
+
+comment on function public._my_student_ids() is
+  '195: ids of the caller''s own and parent-linked students (user_id / parent_user_id = auth.uid()). Policies use it as IN (select ...).';
+
+revoke all on function public._my_student_ids() from public, anon;
+grant execute on function public._my_student_ids() to authenticated;
+
+-- _visible_adults(p_all_units): { s : s.prog = 'adult' AND s is visible under
+-- students_select (2026-12-02, peer branch included) AND (p_all_units OR
+-- s.unit_id = current_unit()) }, with active. The visibility WHERE is the one in
+-- _student_scope; caller-constant calls are initplans.
+--   false: adults of the caller's current unit. When is_adult_peer_here() is
+--          true this is every adult of the unit (the peer branch alone makes
+--          them visible).
+--   true:  visible adults in every unit (the owner branch of the wall policies).
+create or replace function public._visible_adults(p_all_units boolean)
+returns table (id uuid, active boolean)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select s.id, s.active
+    from public.students s
+   where s.prog = 'adult'::text
+     and (p_all_units or s.unit_id = (select public.current_unit()))
+     and (    (select public.is_admin())
+           or ((select public.is_staff()) and (s.unit_id = (select public.current_unit())))
+           or (s.user_id = auth.uid())
+           or (s.parent_user_id = auth.uid())
+           or ((s.unit_id = (select public.current_unit())) and (s.prog = 'adult'::text) and (select public.is_adult_peer_here()))
+           or (s.id = any ((select public.guardian_student_ids())::uuid[])) )
+$$;
+
+comment on function public._visible_adults(boolean) is
+  '195: adults the caller can see under the 2026-12-02 students_select predicate (peer branch included), with active; false = current unit only, true = every unit. Policies use it as IN (select ...).';
+
+revoke all on function public._visible_adults(boolean) from public, anon;
+grant execute on function public._visible_adults(boolean) to authenticated;
+
 -- C. member_peers -------------------------------------------------------------
 create or replace function public.member_peers()
 returns table (
@@ -199,61 +263,96 @@ revoke all on function public.member_peers() from public, anon;
 grant execute on function public.member_peers() to authenticated;
 
 -- B. the four policies --------------------------------------------------------
+-- Notation: cu = current_unit(), uid = auth.uid(), visible(s) = students_select
+-- (2026-12-02) applied to s, mine = _my_student_ids(), V = _visible_adults(false),
+-- Vall = _visible_adults(true).
+-- In the snapshot each EXISTS read public.students under the caller's RLS, so
+-- it meant "visible(s) AND <its own condition>".
+
+-- attendance_select
+-- snapshot: is_admin() OR (is_staff() AND unit_id = cu)
+--   OR EXISTS (students s: s.id = student_id AND visible(s) AND
+--        (s.user_id = uid OR s.parent_user_id = uid
+--         OR (s.unit_id = cu AND s.prog = 'adult' AND status IN (going, present) AND is_adult_peer_here())))
+--   OR student_id = ANY (guardian_student_ids())
+-- new: the same first two and last branches (initplans); the EXISTS becomes
+--   student_id IN mine
+--   OR (status IN (going, present) AND is_adult_peer_here() AND student_id IN V)
+-- why equal: s.user_id = uid OR s.parent_user_id = uid implies visible(s)
+-- (branches 3 and 4 of students_select), so that part is exactly "IN mine".
+-- s.unit_id = cu AND adult AND is_adult_peer_here() implies visible(s) (branch 5),
+-- so that part is {unit cu, adult} under is_adult_peer_here(); and when
+-- is_adult_peer_here() is true, V = {unit cu, adult} (V's visible() is implied
+-- by the same branch 5). So "is_adult_peer_here() AND student_id IN V" equals it.
 drop policy if exists attendance_select on public.attendance;
 create policy attendance_select on public.attendance
   as permissive for select to authenticated
   using (
-    public.is_admin()
-    or (public.is_staff() and (unit_id = public.current_unit()))
-    or (exists (select 1
-                  from public._student_scope(attendance.student_id) s
-                 where (s.is_mine
-                        or ((s.unit_id = public.current_unit())
-                            and (s.prog = 'adult'::text)
-                            and (attendance.status = any (array['going'::text, 'present'::text]))
-                            and public.is_adult_peer_here()))))
+    (select public.is_admin())
+    or ((select public.is_staff()) and (unit_id = (select public.current_unit())))
+    or (student_id in (select m.id from public._my_student_ids() m(id)))
+    or ((status = any (array['going'::text, 'present'::text]))
+        and (select public.is_adult_peer_here())
+        and (student_id in (select v.id from public._visible_adults(false) v)))
     or (student_id = any ((select public.guardian_student_ids())::uuid[]))
   );
 
+-- promotions_select_adult_peer
+-- snapshot: current_status() = 'approved' AND current_role() = 'student'
+--   AND EXISTS (students s: s.id = student_id AND visible(s) AND s.prog = 'adult' AND s.unit_id = cu)
+-- new: the same two gates (initplans) AND student_id IN V
+-- why equal: V is by definition {s : unit cu, adult, visible(s)}.
 drop policy if exists promotions_select_adult_peer on public.promotions;
 create policy promotions_select_adult_peer on public.promotions
   as permissive for select to authenticated
   using (
-    (public.current_status() = 'approved'::text)
-    and (public."current_role"() = 'student'::text)
-    and (exists (select 1
-                   from public._student_scope(promotions.student_id) s
-                  where (s.prog = 'adult'::text)
-                    and (s.unit_id = public.current_unit())))
+    ((select public.current_status()) = 'approved'::text)
+    and ((select public."current_role"()) = 'student'::text)
+    and (student_id in (select v.id from public._visible_adults(false) v))
   );
 
+-- wall_reactions_select (target_type = 'promotion')
+-- snapshot: <type, status, role gates> AND EXISTS (promotions p JOIN students s ON s.id = p.student_id:
+--   p.id = target_id AND visible(s) AND s.prog = 'adult' AND (is_unit_owner_any() OR s.unit_id = cu))
+-- new: the same gates (initplans) AND target_id IN
+--   (select p.id from promotions p where p.student_id IN V
+--      OR (is_unit_owner_any() AND p.student_id IN Vall))
+-- why equal: EXISTS (p: p.id = target_id AND c(p)) = target_id IN {p.id : c(p)}
+-- (promotions is still read under the caller's RLS, as in the snapshot).
+-- visible AND adult AND (owner OR unit cu) = (visible AND adult AND unit cu) OR
+-- (owner AND visible AND adult) = (p.student_id IN V) OR (owner AND
+-- p.student_id IN Vall), Vall = _visible_adults(true) = {s : adult, visible(s)}.
 drop policy if exists wall_reactions_select on public.wall_reactions;
 create policy wall_reactions_select on public.wall_reactions
   as permissive for select to public
   using (
     (target_type = 'promotion'::text)
-    and (public.current_status() = 'approved'::text)
-    and ((public."current_role"() = any (array['student'::text, 'instructor'::text])) or public.is_admin())
-    and (exists (select 1
-                   from public.promotions p
-                   join lateral public._student_scope(p.student_id) s on true
-                  where (p.id = wall_reactions.target_id)
-                    and (s.prog = 'adult'::text)
-                    and (public.is_unit_owner_any() or (s.unit_id = public.current_unit()))))
+    and ((select public.current_status()) = 'approved'::text)
+    and (((select public."current_role"()) = any (array['student'::text, 'instructor'::text])) or (select public.is_admin()))
+    and (target_id in (select p.id
+                         from public.promotions p
+                        where (p.student_id in (select v.id from public._visible_adults(false) v))
+                           or ((select public.is_unit_owner_any())
+                               and (p.student_id in (select w.id from public._visible_adults(true) w)))))
   );
 
+-- wall_reactions_select_member (target_type = 'member')
+-- snapshot: <type, status, role gates> AND EXISTS (students s: s.id = target_id AND visible(s)
+--   AND s.prog = 'adult' AND s.active IS TRUE AND (is_unit_owner_any() OR s.unit_id = cu))
+-- new: the same gates (initplans) AND
+--   (target_id IN (V where active IS TRUE)
+--    OR (is_unit_owner_any() AND target_id IN (Vall where active IS TRUE)))
+-- why equal: the same split as wall_reactions_select, with active IS TRUE on both sides.
 drop policy if exists wall_reactions_select_member on public.wall_reactions;
 create policy wall_reactions_select_member on public.wall_reactions
   as permissive for select to public
   using (
     (target_type = 'member'::text)
-    and (public.current_status() = 'approved'::text)
-    and ((public."current_role"() = any (array['student'::text, 'instructor'::text])) or public.is_admin())
-    and (exists (select 1
-                   from public._student_scope(wall_reactions.target_id) s
-                  where (s.prog = 'adult'::text)
-                    and (s.active is true)
-                    and (public.is_unit_owner_any() or (s.unit_id = public.current_unit()))))
+    and ((select public.current_status()) = 'approved'::text)
+    and (((select public."current_role"()) = any (array['student'::text, 'instructor'::text])) or (select public.is_admin()))
+    and ((target_id in (select v.id from public._visible_adults(false) v where v.active is true))
+         or ((select public.is_unit_owner_any())
+             and (target_id in (select w.id from public._visible_adults(true) w where w.active is true))))
   );
 
 -- D. get_class_history: definer + gate; body below the gate = snapshot -------
@@ -406,6 +505,8 @@ begin
   for r in select p.oid::regprocedure::text as f, p.prosecdef, p.proconfig
              from pg_proc p
             where p.oid in ('public._student_scope(uuid)'::regprocedure,
+                            'public._my_student_ids()'::regprocedure,
+                            'public._visible_adults(boolean)'::regprocedure,
                             'public.member_peers()'::regprocedure,
                             'public.get_class_history(uuid)'::regprocedure) loop
     if not r.prosecdef then raise exception '195 postflight: % is not SECURITY DEFINER', r.f; end if;
@@ -417,20 +518,20 @@ begin
     raise exception '195 postflight: get_class_history has no gate';
   end if;
 
-  -- grants
-  if has_function_privilege('anon', 'public._student_scope(uuid)', 'execute')
-     or has_function_privilege('anon', 'public.member_peers()', 'execute') then
-    raise exception '195 postflight: anon can execute a 195 helper';
-  end if;
-  if not has_function_privilege('authenticated', 'public._student_scope(uuid)', 'execute')
-     or not has_function_privilege('authenticated', 'public.member_peers()', 'execute') then
-    raise exception '195 postflight: authenticated cannot execute a 195 helper';
-  end if;
-  if exists (select 1 from pg_proc p, aclexplode(p.proacl) a
-              where p.oid in ('public._student_scope(uuid)'::regprocedure, 'public.member_peers()'::regprocedure)
-                and a.grantee = 0) then
-    raise exception '195 postflight: PUBLIC still holds EXECUTE on a 195 helper';
-  end if;
+  -- grants: authenticated only, on every 195 helper
+  for r in select x.f from unnest(array['public._student_scope(uuid)', 'public._my_student_ids()',
+                                        'public._visible_adults(boolean)', 'public.member_peers()']) x(f) loop
+    if has_function_privilege('anon', r.f, 'execute') then
+      raise exception '195 postflight: anon can execute %', r.f;
+    end if;
+    if not has_function_privilege('authenticated', r.f, 'execute') then
+      raise exception '195 postflight: authenticated cannot execute %', r.f;
+    end if;
+    if exists (select 1 from pg_proc p, aclexplode(p.proacl) a
+                where p.oid = r.f::regprocedure and a.grantee = 0) then
+      raise exception '195 postflight: PUBLIC still holds EXECUTE on %', r.f;
+    end if;
+  end loop;
 
   -- policies: name, cmd, roles as the snapshot; students no longer read directly
   for r in select * from (values
@@ -441,10 +542,10 @@ begin
     if not exists (select 1 from pg_policies p
                     where p.schemaname = 'public' and p.tablename = r.t and p.policyname = r.n
                       and p.cmd = 'SELECT' and p.permissive = 'PERMISSIVE' and p.roles::text = r.roles
-                      and p.qual like '%_student_scope%'
+                      and p.qual like '%_visible_adults%'
                       and p.qual !~ 'FROM\s+students\M' and p.qual !~ 'JOIN\s+students\M') then
       raise exception '195 postflight: policy %.% not as intended', r.t, r.n;
     end if;
   end loop;
-  raise notice '195 applied: _student_scope, member_peers, 4 policies, get_class_history (definer + gate)';
+  raise notice '195 applied: _student_scope, _my_student_ids, _visible_adults, member_peers, 4 policies, get_class_history (definer + gate)';
 end $$;
