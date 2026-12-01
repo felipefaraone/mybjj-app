@@ -4464,10 +4464,17 @@ function _trialRefMemberName(dbId){
   return (s&&s.name)||TRIAL_REF_NAMES[dbId]||'a member of another academy';
 }
 function _trialReferralLine(t){
-  if(!t||(!t.referrerName&&!t.referredById))return '';
+  if(!t)return '';
   const staff=isStaffOrOwner();
   const busy=_compBusy()['ref|'+t._dbId];
   const btn='background:none;border:none;padding:0 0 0 10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:11px;letter-spacing:.5px;color:var(--blue);cursor:pointer';
+  // No name typed and nobody linked: staff can still link the member who
+  // referred the lead (same sheet, starts empty, no suggestions). Members: nothing.
+  if(!t.referrerName&&!t.referredById){
+    if(!staff)return '';
+    return '<div style="font-size:12px;color:var(--text2);margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px">'
+      +'<button data-tid="'+escAttr(t._dbId)+'" onclick="openTrialRefLink(this.dataset.tid)"'+(busy?' disabled':'')+' style="'+btn.replace('padding:0 0 0 10px','padding:0')+'">Add referrer</button></div>';
+  }
   const who=t.referrerName?('Referred by '+escHtml(t.referrerName)):'Referred';
   const linked=t.referredById?(' · linked to '+escHtml(_trialRefMemberName(t.referredById))):'';
   const act=!staff?''
