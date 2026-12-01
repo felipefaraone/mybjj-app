@@ -734,6 +734,14 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
 .ctag-ends{background:var(--amber-bg);color:var(--amber-text);border:1px solid var(--amber-border)}
 .ctag-ended{background:var(--input-bg);color:var(--text2);border:1px solid var(--border)}
 .citem.cended{opacity:.6;box-shadow:none;background:transparent;border-style:dashed}
+/* Challenge Day 2B: Gyms toggles in the event editor */
+.ev-gym{background:var(--input-bg);color:var(--text3);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.5px;cursor:pointer}
+.ev-gym.on{background:var(--blue-tint);color:var(--blue);border-color:var(--blue-mid)}
+/* Challenge Day 2B: Matchmaking. Phone: one column, the .rsw tabs pick it.
+   Desktop (>=900, below): both columns, no tabs. Footer: Send only, full width. */
+.cd-col:not(.on){display:none}
+.cd-coltitle{display:none}
+.cpg-foot>.bblue.cd-send{flex:1}
 /* ── DESKTOP OVERLAYS (>=900px). CSS ONLY, entirely inside one media query, so
    below the breakpoint not a single declaration applies and mobile renders
    byte-identically to before.
@@ -766,6 +774,13 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
   .cov.cov-w380>.csheet{max-width:380px!important}
   .cov>.csheet.csheet-inset{width:100%;padding:24px}   /* 193: the dialog, as every other sheet */
   .cov.cov-w640>.csheet{max-width:640px!important}
+  /* Challenge Day 2B: Matchmaking is wide on desktop, two columns (mock d1) */
+  .cov.cov-cd>.csheet{max-width:1000px!important;width:100%}
+  .cd-tabs{display:none!important}
+  .cd-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+  .cd-col,.cd-col:not(.on){display:block}
+  .cd-coltitle{display:block}
+  .cpg-foot>.bblue.cd-send{flex:0 0 auto;margin-left:auto;width:auto;padding:11px 28px}
   /* .panel — profiles and the attendance list. Wider only. Same side, same
      slide-in, same behaviour; it stays a panel and does not become a modal. */
   .panel{max-width:540px}
@@ -2934,14 +2949,14 @@ function rEvWhoModal(){
   const isSocial=e.type==='social';
   const competing=e.competing||[];
   const supporting=e.supporting||[];
-  const evOpts=e.options||['competing','supporting'];
+  const evOpts=_evOpts(e);
   const d=e._dateIso?_parseISODate(e._dateIso):null;
   const _t=new Date();_t.setHours(0,0,0,0);
   const isPast=!!(d&&d<_t);
   // Social folds any legacy competing ids into the one attending list, the same
   // rule _evPartHtml and the rows use.
   const attending=[...new Set([...supporting,...competing])];
-  const grp=isSocial?'supporting':w.group;
+  const grp=(isSocial||e.type==='challenge_day')?'supporting':w.group;
   const ids=isSocial?attending:(grp==='competing'?competing:supporting);
   const rows=ids.length?ids.map(id=>{
     let s=STUDENTS.find(x=>x&&x.id===id);
@@ -2996,7 +3011,7 @@ function _evPartHtml(e,me,opts){
   const isSocial=e.type==='social';
   const competing=e.competing||[];
   const supporting=e.supporting||[];
-  const evOpts=e.options||['competing','supporting'];
+  const evOpts=_evOpts(e);
   const showComp=evOpts.includes('competing');
   const showSupp=evOpts.includes('supporting');
   // Same tap target as the past rows: label + faces open the who-list modal.
@@ -3030,8 +3045,26 @@ function _evPartHtml(e,me,opts){
 // no-raw-hex guard is counting.
 function _evBadgeHtml(e){
   const isComp=e&&e.type==='competition';
-  const c=isComp?'#1A5DAD':'#15803d';
-  return '<span style="background:'+c+'20;color:'+c+';font-family:Barlow Condensed,sans-serif;font-size:10px;font-weight:700;letter-spacing:1px;padding:2px 7px;border-radius:4px;text-transform:uppercase">'+(isComp?'Competition':'Social')+'</span>';
+  const isCD=e&&e.type==='challenge_day';     // Challenge Day 2B: brand blue, like Competition
+  const c=(isComp||isCD)?'#1A5DAD':'#15803d';
+  return '<span style="background:'+c+'20;color:'+c+';font-family:Barlow Condensed,sans-serif;font-size:10px;font-weight:700;letter-spacing:1px;padding:2px 7px;border-radius:4px;text-transform:uppercase">'+(isCD?'Challenge Day':isComp?'Competition':'Social')+'</span>';
+}
+// Challenge Day 2B — which participation groups an event offers. ONE rule for
+// _evPartHtml, the past rows and rEvWhoModal: on Challenge Day there is no
+// Competing group anywhere (trg_events_challenge_competing_lock makes the old
+// list read only; who fights comes from challenge_entries).
+function _evOpts(e){return (e&&e.type==='challenge_day')?['supporting']:((e&&e.options)||['competing','supporting']);}
+// Challenge Day 2B — the deadlines line, for every viewer. Each half reads
+// "closed" once the Sydney date (TODAY) is past it.
+function _cdDeadlineText(e){
+  if(!e||e.type!=='challenge_day')return '';
+  const t=dk(TODAY);
+  const sc=e.signupsCloseOn,pc=e.pullsCloseOn;
+  const sDone=!!(sc&&t>sc),pDone=!!(pc&&t>pc);
+  if(sDone&&pDone)return 'Sign ups and pull outs closed';
+  const a=sc?(sDone?'Sign ups closed':'Sign ups close '+_dowDM(sc)):'';
+  const b=pc?(pDone?'Pull outs closed':'Pull outs close '+_dowDM(pc)):'';
+  return [a,b].filter(Boolean).join(' · ');
 }
 // Description clamp. Both are pure view state and both
 // re-render, which is what the rest of this tab does on a tap.
@@ -14702,7 +14735,8 @@ function rEvents(isA){
     // has the block, so its meta only needs the weekday and how far off it is.
     if(opts.hero){_metaBits.push(iso?_evLongDate(iso):(e.date||''));}
     else{_metaBits.push(iso?_EV_DOW[_parseISODate(iso).getDay()]:(e.date||''));if(rel)_metaBits.push(rel);}
-    const meta='<div style="font-size:13px;color:var(--text2);margin-top:4px">'+escHtml(_metaBits.filter(Boolean).join(' · '))+linkInline+'</div>';
+    const meta='<div style="font-size:13px;color:var(--text2);margin-top:4px">'+escHtml(_metaBits.filter(Boolean).join(' · '))+linkInline+'</div>'
+      +(e.type==='challenge_day'?'<div style="font-size:13px;color:var(--text2);margin-top:2px">'+escHtml(_cdDeadlineText(e))+'</div>':'');
     // Clamp rule: length, not measurement. A post-render scrollHeight check
     // would need a second pass per card and would fight the re-render; 140
     // characters is about two lines at this width and is deterministic.
@@ -14720,7 +14754,10 @@ function rEvents(isA){
         ?('<div class="ev-desc">'+escHtml(e.desc)+' '+_tog+'</div>')
         :('<div class="ev-desc'+(_long?' is-clamped':'')+'">'+escHtml(e.desc)+'</div>'+(_tog?'<div>'+_tog+'</div>':''));
     }
-    const part=_evPartHtml(e,me,{});
+    // Challenge Day 2B: staff get the coach block (mock c2) on an upcoming
+    // challenge card instead of the participation block. _evCard only builds
+    // upcoming cards (hero + Later).
+    const part=(e.type==='challenge_day'&&isStaffOrOwner())?_cdCoachHtml(e):_evPartHtml(e,me,{});
     // Head: hero gets the eyebrow, everything else gets the date block.
     let head;
     if(opts.hero){
@@ -14760,8 +14797,8 @@ function rEvents(isA){
     const when=d?(d.getDate()+' '+MFULL[d.getMonth()].slice(0,3)):(e.date||'');
     const competing=e.competing||[];
     const supporting=e.supporting||[];
-    const isComp=e.type==='competition';
-    const evOpts=e.options||['competing','supporting'];
+    const isComp=e.type==='competition'||e.type==='challenge_day';   // challenge: _evOpts drops Competing
+    const evOpts=_evOpts(e);
     const groups=isComp
       ?[['competing','Competed',competing],['supporting','Supported',supporting]]
          .filter(g=>evOpts.includes(g[0]))
@@ -14833,6 +14870,801 @@ function rEvents(isA){
     +'</div>';
 }
 function eventsLoadMore(){S.eventsShown=(S.eventsShown||5)+10;render();}
+// ══ Challenge Day 2B — staff: the board, Matchmaking, the fight card ═════════
+// Contract: supabase/191_challenge_day.sql. Every read is challenge_board /
+// challenge_suggest; every write one staff RPC, then the board is refetched.
+// Fight and entry status come from the RPC fields (status, member_status), never
+// re-derived from state/responses, except _cdPulledSide. One source per question:
+//   _cdNeedsFight  "without a fight"        _cdLiveFight / _cdOpponent
+//   _cdPulledSide  who declined             _cdEntryLate   late pull out
+//   _cdCounts      every number on the card, the tabs and the footer
+//   _cdDeadlineText (with the other event helpers)
+function _cdNeedsFight(en){return !!en&&!en.withdrawn&&!en.live_fight_id;}
+function _cdEntry(board,entryId){return (board&&board.entries||[]).find(x=>x&&x.entry_id===entryId)||null;}
+function _cdLiveFight(board,entryId){
+  const en=_cdEntry(board,entryId);
+  if(!en||!en.live_fight_id)return null;
+  return (board.fights||[]).find(f=>f&&f.fight_id===en.live_fight_id)||null;
+}
+function _cdOpponent(board,fight,entryId){
+  if(!fight)return null;
+  const o=fight.entry_a===entryId?fight.entry_b:(fight.entry_b===entryId?fight.entry_a:null);
+  return o?_cdEntry(board,o):null;
+}
+function _cdPulledSide(f){
+  if(!f)return null;
+  if(f.a_response==='declined')return f.entry_a;
+  if(f.b_response==='declined')return f.entry_b;
+  return null;
+}
+function _cdEntryLate(board,entryId){
+  return (board&&board.fights||[]).some(f=>f&&f.status==='pulled_out'&&f.pullout_late===true&&_cdPulledSide(f)===entryId);
+}
+function _cdIsLive(f){return !!f&&(f.status==='draft'||f.status==='proposed'||f.status==='confirmed');}
+function _cdCounts(board){
+  const en=(board&&board.entries)||[],fs=(board&&board.fights)||[];
+  const active=en.filter(x=>x&&!x.withdrawn);
+  return {
+    signed:active.length,
+    without:en.filter(_cdNeedsFight).length,
+    live:fs.filter(_cdIsLive).length,
+    confirmed:fs.filter(f=>f.status==='confirmed').length,
+    waiting:fs.filter(f=>f.status==='proposed').length,
+    drafts:fs.filter(f=>f.status==='draft').length,
+    pulledOut:fs.filter(f=>f.status==='pulled_out').length
+  };
+}
+// The event behind a board: EVENTS first (it carries pullsCloseOn), else the
+// board's own copy.
+function _cdEvent(evDbId){return EVENTS.find(x=>x&&x._dbId===evDbId)||null;}
+function _cdPullsClose(evDbId){
+  const e=_cdEvent(evDbId);if(e)return e.pullsCloseOn||null;
+  const b=_cdBoardOf(evDbId);const v=b&&b.event&&b.event.pullouts_close_on;
+  return v?String(v).slice(0,10):null;
+}
+function _cdGymIds(evDbId){
+  const e=_cdEvent(evDbId);if(e&&e.unitDbIds&&e.unitDbIds.length)return e.unitDbIds;
+  const b=_cdBoardOf(evDbId);return (b&&b.event&&b.event.unit_ids)||[];
+}
+
+// ── board cache: S.cdBoards[eventDbId] = {data, loading, err} ─────────────────
+function _cdBoardOf(evDbId){const c=S.cdBoards&&S.cdBoards[evDbId];return (c&&c.data)||null;}
+// Lazy: the staff event card asks once; a change refetches (force). While a
+// refetch runs the old board stays on screen.
+function _cdLoad(evDbId,force){
+  if(!evDbId)return Promise.resolve(null);
+  S.cdBoards=S.cdBoards||{};
+  const c=S.cdBoards[evDbId]||(S.cdBoards[evDbId]={data:null,loading:false,err:false,p:null});
+  if(c.loading)return c.p;
+  if(!force&&(c.data||c.err))return Promise.resolve(c.data);
+  const cli=initSupabase();
+  if(!cli){c.err=true;return Promise.resolve(null);}
+  c.loading=true;c.err=false;
+  c.p=Promise.resolve(cli.rpc('challenge_board',{p_event:evDbId})).then(r=>{
+    c.loading=false;
+    if(r&&!r.error&&r.data&&typeof r.data==='object'){c.data=r.data;}
+    else{console.warn('[mybjj] challenge_board:',r&&r.error);if(!c.data)c.err=true;}
+    if(!_cdDrag)render();
+    return c.data;
+  },e=>{c.loading=false;console.warn('[mybjj] challenge_board:',e);if(!c.data)c.err=true;if(!_cdDrag)render();return c.data;});
+  return c.p;
+}
+function _cdRetry(evDbId){if(S.cdBoards&&S.cdBoards[evDbId])S.cdBoards[evDbId].err=false;_cdLoad(evDbId,true);render();}
+
+// ── small builders ───────────────────────────────────────────────────────────
+function _cdIni(name){const p=String(name||'').trim().split(/\s+/).filter(Boolean);return ((p[0]||'?')[0]+(p.length>1?p[p.length-1][0]:'')).toUpperCase();}
+function _cdFirst(name){return String(name||'').trim().split(/\s+/)[0]||'';}
+// Members through avStu (kids never show a photo: photo_url is null for kids on
+// the board AND the mapped object never falls back to STUDENTS). Guests: av().
+function _cdAv(en,size){
+  if(!en)return av('?','',size);
+  if(en.is_guest)return av(_cdIni(en.name),en.belt||'',size);
+  return avStu({prog:en.prog||'adult',photoUrl:en.prog==='kids'?null:(en.photo_url||null),initials:_cdIni(en.name),belt:en.belt||'',_dbId:en.student_id},size);
+}
+// The who-list belt element (rEvWhoModal): bb at .75. The wrapper is sized to
+// the SCALED width (a transform keeps the 110px layout box, which squeezed the
+// names). small: no caption, ~44px (mock's belt size), for the tight rows.
+function _cdBelt(belt,deg,prog,small){
+  const k=small?.4:.75;
+  return '<div style="flex-shrink:0;width:'+Math.round(110*k)+'px;display:flex;justify-content:flex-start"><div style="transform:scale('+k+');transform-origin:left center;width:110px;flex-shrink:0">'
+    +bb(belt||'white',deg||0,prog==='kids'?'kids':'adult','left',!!small)+'</div></div>';
+}
+function _cdTag(txt,kind){
+  const c={grey:'color:var(--text2);background:var(--input-bg);border:1px solid var(--border2)',
+    amber:'color:var(--amber-text);background:var(--amber-bg);border:1px solid var(--amber-border)',
+    red:'color:var(--red-text);background:var(--red-bg);border:1px solid var(--red-border)',
+    blue:'color:var(--blue);background:var(--blue-tint);border:1px solid var(--blue-mid)'}[kind]||'';
+  return '<span class="ctag" style="font-size:10px;padding:1px 6px;'+c+'">'+escHtml(txt)+'</span>';
+}
+const _CD_GUEST=()=>_cdTag('GUEST','grey');
+// "gym · 74 kg · 178 cm · 28 yrs". Exact weight; missing weight reads amber.
+function _cdMeta(en,noWeightWord){
+  const bits=[];
+  if(en.gym)bits.push(escHtml(en.gym));
+  bits.push(en.weight_kg!=null?escHtml(en.weight_kg+' kg'):'<span style="color:var(--amber-text)">'+(noWeightWord||'no weight yet')+'</span>');
+  if(en.height_cm!=null)bits.push(escHtml(en.height_cm+' cm'));
+  if(en.age!=null)bits.push(escHtml(en.age+' yrs'));
+  return bits.join(' · ');
+}
+// Sydney calendar day of a timestamp, and "today 9:12" / "Fri 5 Dec".
+function _cdSydKey(ts){try{return new Date(ts).toLocaleDateString('en-CA',{timeZone:'Australia/Sydney'});}catch(_){return '';}}
+function _cdWhen(ts,withTime){
+  if(!ts)return '';
+  const k=_cdSydKey(ts);if(!k)return '';
+  if(k===dk(TODAY)){
+    if(!withTime)return 'today';
+    let hm='';try{hm=new Date(ts).toLocaleTimeString('en-GB',{timeZone:'Australia/Sydney',hour:'numeric',minute:'2-digit'});}catch(_){}
+    return 'today'+(hm?' '+hm:'');
+  }
+  return _dowDM(k);
+}
+// Tap a member's name/avatar: their profile when the student is loaded (this
+// unit). Other units have no profile path in the client -> not tappable.
+// Guests never. The page is closed first: the profile panel sits under .cov.
+function _cdProfileAttr(en){
+  if(!en||en.is_guest||!en.student_id)return '';
+  const s=STUDENTS.find(x=>x&&x._dbId===en.student_id);
+  if(!s)return '';
+  return ' data-sid="'+escAttr(s.id)+'" onclick="event.stopPropagation();_cdOpenProfile(this.dataset.sid)" style="cursor:pointer"';
+}
+function _cdOpenProfile(legacyId){if(!legacyId)return;S.cd=null;S.cdSheet=null;viewStu(legacyId,'schedule');}
+const _CD_SEARCH_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>';
+const _CD_GRIP_SVG='<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>';
+function _cdSearchBox(id,ph,val,handler,mb){
+  return '<div style="display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:10px;height:40px;padding:0 12px;color:var(--text3);margin-bottom:'+(mb==null?14:mb)+'px">'+_CD_SEARCH_SVG
+    +'<input id="'+id+'" type="search" autocomplete="off" placeholder="'+escAttr(ph)+'" value="'+escAttr(val||'')+'" oninput="'+handler+'(this.value)" style="flex:1;min-width:0;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text)"/></div>';
+}
+
+// ── the staff event card block (mock c2) ─────────────────────────────────────
+function _cdCoachHtml(e){
+  const id=e._dbId;
+  _cdLoad(id,false);
+  const c=S.cdBoards&&S.cdBoards[id];
+  const b=c&&c.data;
+  const acts='<div class="ev-acts"><button class="ev-btn is-comp" data-ev="'+escAttr(id)+'" onclick="event.stopPropagation();openCd(this.dataset.ev,\'signups\')">Matchmaking</button>'
+    +'<button class="ev-btn" data-ev="'+escAttr(id)+'" onclick="event.stopPropagation();openCd(this.dataset.ev,\'card\')">Fight card</button></div>';
+  if(!b){
+    if(c&&c.err){
+      return '<div class="ev-part"><div style="font-size:13px;color:var(--text2)">Couldn\'t load the sign ups. <button class="ev-more" data-ev="'+escAttr(id)+'" onclick="event.stopPropagation();_cdRetry(this.dataset.ev)">Try again</button></div>'+acts+'</div>';
+    }
+    const sk='<div class="ev-stat"><span class="skel" style="width:96px;height:11px"></span><div style="margin-top:8px"><span class="skel" style="width:120px;height:12px"></span></div></div>';
+    return '<div class="ev-part"><div class="ev-stats">'+sk+sk+'</div>'+acts+'</div>';
+  }
+  const n=_cdCounts(b);
+  const tags=[];
+  if(n.drafts>0)tags.push(_cdTag(n.drafts+(n.drafts===1?' DRAFT NOT SENT':' DRAFTS NOT SENT'),'grey'));
+  if(n.pulledOut>0)tags.push(_cdTag(n.pulledOut+' PULLED OUT','red'));
+  return '<div class="ev-part"><div class="ev-stats">'
+      +'<div class="ev-stat"><div class="ev-stat-k">Signed up · '+n.signed+'</div><div style="font-size:13px;color:var(--text2)">'+n.without+' without a fight</div></div>'
+      +'<div class="ev-stat"><div class="ev-stat-k">Fights · '+n.live+'</div><div style="font-size:13px;color:var(--text2)">'+n.confirmed+' confirmed · '+n.waiting+' waiting</div></div>'
+    +'</div>'
+    +(tags.length?'<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'')
+    +acts+'</div>';
+}
+
+// ── Matchmaking page state ───────────────────────────────────────────────────
+// S.cd = {ev, tab:'signups'|'card', q, open:entryId, sugg:{entry,rows,loading,err,q}, openFight, inAll}
+let _cdDrag=null;
+function openCd(evDbId,tab){
+  if(!evDbId||!isStaffOrOwner())return;
+  S.cd={ev:evDbId,tab:tab==='card'?'card':'signups',q:'',open:null,sugg:null,openFight:null,inAll:false};
+  S.cdBusy=false;
+  _cdLoad(evDbId,true);
+  render();
+}
+function closeCd(){if(S.cdBusy)return;S.cd=null;S.cdSheet=null;render();}
+function setCdTab(t){if(!S.cd)return;S.cd.tab=t==='card'?'card':'signups';render();}
+function _cdSetQ(v){if(!S.cd)return;S.cd.q=String(v||'');_cdPaint('cd-su-list',_cdSignupsList);}
+function _cdShowAllIn(){if(!S.cd)return;S.cd.inAll=true;render();}
+// Re-paint one container in place (keeps focus in the search box above it).
+function _cdPaint(id,fn){const el=document.getElementById(id);if(el){el.innerHTML=fn();_syncEmptyDates();}}   // + the date/time row labels render() applies
+
+function rCdPage(){
+  const cd=S.cd;if(!cd)return '';
+  const e=_cdEvent(cd.ev);
+  const c=S.cdBoards&&S.cdBoards[cd.ev];
+  const b=c&&c.data;
+  const title=escHtml(((e&&e.title)||(b&&b.event&&b.event.title)||'Challenge Day')+' · Matchmaking');
+  const x='<button class="cpg-x" onclick="closeCd()" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>';
+  let body,foot='';
+  if(!b){
+    body=(c&&c.err)
+      ?'<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:13px;color:var(--text2);margin-bottom:10px">Couldn\'t load the sign ups.</div><button class="bsm" data-ev="'+escAttr(cd.ev)+'" onclick="_cdRetry(this.dataset.ev)">Try again</button></div>'
+      :'<div class="card" style="padding:4px 16px">'+skelRows(4)+'</div>';
+  }else{
+    const n=_cdCounts(b);
+    const tabs='<div class="rsw cd-tabs"><div class="rseg '+(cd.tab==='signups'?'active':'')+'" onclick="setCdTab(\'signups\')">Sign ups · '+n.signed+'</div><div class="rseg '+(cd.tab==='card'?'active':'')+'" onclick="setCdTab(\'card\')">Fight card · '+n.live+'</div></div>';
+    body=tabs+'<div class="cd-cols">'
+      +'<div class="cd-col'+(cd.tab==='signups'?' on':'')+'"><div class="slbl cd-coltitle">Sign ups · '+n.signed+'</div>'
+        +_cdSearchBox('cd-q','Search sign ups',cd.q,'_cdSetQ')
+        +'<button class="badd" style="margin-bottom:16px" onclick="openCdAdd()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Add someone</button>'
+        +'<div id="cd-su-list">'+_cdSignupsList()+'</div></div>'
+      +'<div class="cd-col'+(cd.tab==='card'?' on':'')+'"><div class="slbl cd-coltitle">Fight card · '+n.live+'</div>'+_cdCardList(b)+'</div>'
+    +'</div>';
+    if(n.drafts>0){
+      foot='<div class="cpg-foot"><button class="bblue cd-send" onclick="openCdSend()"'+(S.cdBusy?' disabled':'')+'>Send '+n.drafts+(n.drafts===1?' fight':' fights')+'</button></div>';
+    }
+  }
+  return '<div class="cov cov-page cov-cd"><div class="csheet"><div class="cpg-head"><div class="cpg-title">'+title+'</div>'+x+'</div>'
+    +'<div class="cpg-body">'+body+'</div>'+foot+'</div></div>';
+}
+
+// ── Sign ups (mock c3) ───────────────────────────────────────────────────────
+function _cdMatchQ(en,q){return !q||String(en&&en.name||'').toLowerCase().includes(q);}
+function _cdSignupsList(){
+  const cd=S.cd;const b=cd&&_cdBoardOf(cd.ev);if(!b)return '';
+  const q=String(cd.q||'').trim().toLowerCase();
+  const all=b.entries||[];
+  if(!all.length){
+    return '<div class="card" style="text-align:center;padding:28px 18px"><div style="font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:15px;color:var(--text2);letter-spacing:.5px;margin-bottom:6px">Nobody has signed up yet</div><div style="font-size:12px;color:var(--text3);line-height:1.5">Members sign up in the app. Add someone who told you in person with Add someone.</div></div>';
+  }
+  const without=all.filter(_cdNeedsFight).filter(en=>_cdMatchQ(en,q));
+  const inFight=all.filter(en=>!en.withdrawn&&!_cdNeedsFight(en)).filter(en=>_cdMatchQ(en,q));
+  const pulled=all.filter(en=>en.withdrawn).filter(en=>_cdMatchQ(en,q));
+  const wrapRows=(rows)=>'<div class="card" style="padding:0;overflow:hidden;margin-bottom:16px">'+rows+'</div>';
+  let out='';
+  [['adult','Adults'],['kids','Kids']].forEach(([p,lbl])=>{
+    const list=without.filter(en=>(en.prog||'adult')===p);
+    if(!list.length)return;
+    out+='<div class="slbl">'+lbl+' without a fight · '+list.length+'</div>'+wrapRows(list.map((en,i)=>_cdWithoutRow(b,en,i)).join(''));
+  });
+  if(inFight.length){
+    const shown=(cd.inAll||q)?inFight:inFight.slice(0,4);
+    out+='<div class="slbl">In a fight · '+inFight.length+'</div>'
+      +wrapRows(shown.map((en,i)=>_cdInFightRow(b,en,i)).join('')
+        +(shown.length<inFight.length?'<button onclick="_cdShowAllIn()" style="display:block;width:100%;text-align:left;background:none;border:none;border-top:1px solid var(--border);padding:10px 16px;font-family:Barlow,sans-serif;font-size:13px;color:var(--blue);cursor:pointer">Show all '+inFight.length+'</button>':''));
+  }
+  if(pulled.length){
+    out+='<div class="slbl">Pulled out · '+pulled.length+'</div>'
+      +'<div class="card" style="padding:0;overflow:hidden;opacity:.85;margin-bottom:16px">'+pulled.map((en,i)=>_cdPulledRow(b,en,i)).join('')+'</div>';
+  }
+  if(!out)out='<div style="font-size:13px;color:var(--text3);padding:8px 0">No one matches.</div>';
+  return out;
+}
+// The fight where SOMEONE ELSE pulled out on this entry (latest), or null.
+function _cdOppPulledFight(b,en){
+  const fs=(b.fights||[]).filter(f=>f&&f.status==='pulled_out'&&(f.entry_a===en.entry_id||f.entry_b===en.entry_id)&&_cdPulledSide(f)&&_cdPulledSide(f)!==en.entry_id);
+  fs.sort((x,y)=>String(y.updated_at||'').localeCompare(String(x.updated_at||'')));
+  return fs[0]||null;
+}
+function _cdPersonHead(en,size,nameSize,metaHtml){
+  const pa=_cdProfileAttr(en);
+  return '<div'+pa+'>'+_cdAv(en,size)+'</div>'
+    +'<div style="flex:1;min-width:0"><div style="font-size:'+nameSize+'px;color:var(--text);display:flex;align-items:center;gap:6px"><span'+pa+'>'+escHtml(en.name)+'</span>'+(en.is_guest?_CD_GUEST():'')+'</div>'
+    +metaHtml;
+}
+function _cdWithoutRow(b,en,i){
+  const cd=S.cd;const open=cd.open===en.entry_id;
+  const opf=_cdOppPulledFight(b,en);
+  const tags=[];
+  if(en.weight_kg==null)tags.push(_cdTag('MISSING WEIGHT','amber'));
+  if(opf)tags.push(_cdTag('OPPONENT PULLED OUT','red'));
+  let detail='';
+  if(open){
+    let pulledLine='';
+    if(opf){
+      const who=_cdEntry(b,_cdPulledSide(opf));
+      pulledLine='<div style="font-size:13px;color:var(--text2);line-height:1.45;margin-bottom:10px">'+escHtml((who?who.name:'Their opponent')+' pulled out: ')
+        +'<span style="color:var(--text)">'+escHtml(opf.pullout_reason||'No reason given')+'</span></div>';
+    }
+    detail='<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border)" onclick="event.stopPropagation()">'
+      +pulledLine
+      +'<div class="ev-stat-k" style="margin:0 0 4px">Closest match first</div>'
+      +'<div id="cd-sugg-rows">'+_cdSuggRows()+'</div>'
+      +'<div style="margin-top:8px">'+_cdSearchBox('cd-sugg-q','Search',(cd.sugg&&cd.sugg.q)||'','_cdSetSuggQ',10)+'</div>'
+      +'<div style="display:flex;gap:8px"><button class="bsm" data-en="'+escAttr(en.entry_id)+'" onclick="openCdWeight(this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>Edit details</button>'
+      +'<button class="bdel" style="margin-left:auto" data-en="'+escAttr(en.entry_id)+'" onclick="openCdPull(this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>Pull out</button></div>'
+    +'</div>';
+  }
+  return '<div data-en="'+escAttr(en.entry_id)+'" onclick="_cdToggleOpen(this.dataset.en)" style="padding:12px 16px;cursor:pointer;'+(i?'border-top:1px solid var(--border);':'')+(open?'background:var(--input-bg);':'')+'">'
+    +'<div style="display:flex;align-items:center;gap:12px">'
+      +_cdPersonHead(en,36,14,'<div style="font-size:12px;color:var(--text2);margin-top:1px">'+_cdMeta(en)+'</div>'
+        +(tags.length?'<div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'')+'</div>')
+      +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">'+_cdBelt(en.belt,en.degree,en.prog)+'</div>'
+    +'</div>'+detail+'</div>';
+}
+function _cdInFightRow(b,en,i){
+  const f=_cdLiveFight(b,en.entry_id);
+  const opp=_cdOpponent(b,f,en.entry_id);
+  const tag=!f?'':(f.status==='draft'?_cdTag('DRAFT','grey'):(f.status==='proposed'?_cdTag('WAITING','amber'):''));
+  return '<div style="padding:12px 16px;'+(i?'border-top:1px solid var(--border);':'')+'"><div style="display:flex;align-items:center;gap:12px">'
+    +_cdPersonHead(en,36,14,'<div style="font-size:12px;color:var(--text2);margin-top:1px">'+_cdMeta(en)+'</div></div>')
+    +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">'
+      +(opp?'<div style="font-size:12px;color:var(--text2);white-space:nowrap">vs '+escHtml(opp.name)+'</div>':'')+tag
+    +'</div></div></div>';
+}
+function _cdPulledRow(b,en,i){
+  const meta=escHtml((en.withdraw_reason||'No reason given')+(en.withdrawn_at?' · '+_cdWhen(en.withdrawn_at,true):''));
+  return '<div style="padding:12px 16px;'+(i?'border-top:1px solid var(--border);':'')+'"><div style="display:flex;align-items:center;gap:12px">'
+    +_cdPersonHead(en,36,14,'<div style="font-size:12px;color:var(--text2);margin-top:1px">'+meta+'</div></div>')
+    +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">'+(_cdEntryLate(b,en.entry_id)?_cdTag('LATE','amber'):'')+'</div>'
+    +'</div></div>';
+}
+// One row open at a time; opening asks challenge_suggest for that entry.
+function _cdToggleOpen(entryId){
+  const cd=S.cd;if(!cd||!entryId)return;
+  if(cd.open===entryId){cd.open=null;cd.sugg=null;render();return;}
+  cd.open=entryId;
+  cd.sugg={entry:entryId,rows:null,loading:true,err:false,q:''};
+  render();
+  _cdFetchSugg(entryId);
+}
+async function _cdFetchSugg(entryId){
+  const cli=initSupabase();
+  let r=null;
+  try{r=cli?await cli.rpc('challenge_suggest',{p_entry:entryId}):null;}catch(e){r={error:e};}
+  const cd=S.cd;if(!cd||!cd.sugg||cd.sugg.entry!==entryId)return;   // stale
+  cd.sugg.loading=false;
+  if(!r||r.error||!Array.isArray(r.data)){console.warn('[mybjj] challenge_suggest:',r&&r.error);cd.sugg.err=true;cd.sugg.rows=[];}
+  else cd.sugg.rows=r.data;
+  _cdPaint('cd-sugg-rows',_cdSuggRows);
+}
+function _cdSetSuggQ(v){const cd=S.cd;if(!cd||!cd.sugg)return;cd.sugg.q=String(v||'');_cdPaint('cd-sugg-rows',_cdSuggRows);}
+function _cdSuggRows(){
+  const cd=S.cd;const sg=cd&&cd.sugg;if(!sg)return '';
+  if(sg.loading)return skelRows(3);
+  if(sg.err)return '<div style="font-size:13px;color:var(--text2);padding:8px 0">Couldn\'t load suggestions. Close and open the row to try again.</div>';
+  const b=_cdBoardOf(cd.ev);
+  const q=String(sg.q||'').trim().toLowerCase();
+  const rows=(sg.rows||[]).filter(r=>r&&_cdMatchQ(r,q));
+  if(!rows.length)return '<div style="font-size:13px;color:var(--text3);padding:8px 0">'+(q?'No one matches.':'Nobody else in this group is free right now.')+'</div>';
+  return rows.map((r,i)=>{
+    // avatar, GUEST and has_app come from the board row (joined by entry_id)
+    const en=_cdEntry(b,r.entry_id)||{entry_id:r.entry_id,name:r.name,prog:r.prog,belt:r.belt,is_guest:false};
+    const m={gym:r.gym,weight_kg:r.weight_kg,height_cm:r.height_cm,age:r.age};
+    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;'+(i?'border-top:1px solid var(--border);':'')+'">'
+      +'<div'+_cdProfileAttr(en)+'>'+_cdAv(en,30)+'</div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px">'+escHtml(r.name)+(en.is_guest?_CD_GUEST():'')+'</div>'
+      +'<div style="font-size:11px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_cdMeta(m,'no weight')+'</div></div>'
+      +_cdBelt(r.belt,r.degree,r.prog,true)
+      +'<button class="bsm" style="flex-shrink:0" data-a="'+escAttr(sg.entry)+'" data-b="'+escAttr(r.entry_id)+'" onclick="_cdAddFight(this.dataset.a,this.dataset.b)"'+(S.cdBusy?' disabled':'')+'>Add fight</button>'
+    +'</div>';
+  }).join('');
+}
+
+// ── Fight card (mock c6) ─────────────────────────────────────────────────────
+// Sections Kids / Adults in the order each first appears in bout_order (the
+// board's fights are already in bout_order). Pulled-out fights keep their slot.
+function _cdSections(b){
+  const secs=[];
+  (b.fights||[]).forEach(f=>{
+    const a=_cdEntry(b,f.entry_a);
+    const p=(a&&a.prog==='kids')?'kids':'adult';
+    let s=secs.find(x=>x.prog===p);
+    if(!s){s={prog:p,label:p==='kids'?'Kids':'Adults',fights:[]};secs.push(s);}
+    s.fights.push(f);
+  });
+  return secs;
+}
+function _cdCardList(b){
+  const secs=_cdSections(b);
+  const help='<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">Drag to reorder. Tap a fight to edit.</div>';
+  if(!secs.length)return help+'<div class="card" style="text-align:center;padding:24px 16px;font-size:13px;color:var(--text3)">No fights yet. Open someone in Sign ups and add a fight.</div>';
+  return help+secs.map((s,si)=>'<div class="slbl">'+s.label+'</div><div class="card cd-sec" data-sec="'+si+'" style="padding:0;overflow:hidden;margin-bottom:16px">'
+    +s.fights.map((f,i)=>_cdFightRow(b,f,i)).join('')+'</div>').join('');
+}
+function _cdSideLine(en,struck,right){
+  const belt=en?beltDef(en.belt,en.prog).label:'';
+  return '<div style="flex:1;min-width:0;'+(right?'text-align:right':'')+'">'
+    +'<div style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'+(struck?'text-decoration:line-through;color:var(--text3)':'color:var(--text)')+'">'+escHtml(en?en.name:'?')+'</div>'
+    +'<div style="font-size:11px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+escHtml([en&&en.gym,belt].filter(Boolean).join(' · '))+'</div></div>';
+}
+function _cdFightRow(b,f,i){
+  const cd=S.cd;
+  const a=_cdEntry(b,f.entry_a),bb2=_cdEntry(b,f.entry_b);
+  const pulled=f.status==='pulled_out';
+  const ps=pulled?_cdPulledSide(f):null;
+  const open=!pulled&&cd.openFight===f.fight_id;
+  const t=f.start_time?String(f.start_time).slice(0,5):'—';
+  const tags=[];
+  if(!pulled&&f.billing==='main')tags.push(_cdTag('MAIN EVENT','blue'));
+  if(!pulled&&f.billing==='co_main')tags.push(_cdTag('CO-MAIN','blue'));
+  if(f.status==='draft')tags.push(_cdTag('DRAFT','grey'));
+  if(f.status==='proposed')tags.push(_cdTag('WAITING','amber'));
+  if(pulled){tags.push(_cdTag('PULLED OUT','red'));if(f.pullout_late===true)tags.push(_cdTag('LATE','amber'));}
+  const grip='<span class="cd-grip" onpointerdown="_cdDragStart(event)" onclick="event.stopPropagation()" aria-label="Drag to reorder" style="color:var(--text3);display:inline-flex;align-items:center;justify-content:center;width:24px;height:32px;flex-shrink:0;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none">'+_CD_GRIP_SVG+'</span>';
+  let html='<div class="cd-frow" data-fid="'+escAttr(f.fight_id)+'" style="'+(i?'border-top:1px solid var(--border);':'')+((open||pulled)?'background:var(--input-bg);':'')+'">'
+    +'<div'+(pulled?'':' data-fid="'+escAttr(f.fight_id)+'" onclick="_cdToggleFight(this.dataset.fid)"')+' style="display:flex;align-items:center;gap:10px;padding:12px 14px 12px 8px;'+(pulled?'':'cursor:pointer')+'">'
+      +grip
+      +'<div style="width:40px;flex-shrink:0;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:15px;color:'+(pulled?'var(--text3)':'var(--text)')+'">'+escHtml(t)+'</div>'
+      +_cdSideLine(a,ps===f.entry_a,false)
+      +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:15px;color:var(--text3)">VS</div>'
+      +_cdSideLine(bb2,ps===f.entry_b,true)
+    +'</div>'
+    +(tags.length?'<div style="padding:0 14px 10px 66px;margin-top:-6px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'');
+  if(pulled){
+    const who=_cdEntry(b,ps);
+    html+='<div style="padding:0 16px 12px 66px"><div style="font-size:13px;color:var(--text2);line-height:1.45">'
+      +escHtml((who?_cdFirst(who.name):'Someone')+' pulled out: ')+'<span style="color:var(--text)">'+escHtml(f.pullout_reason||'No reason given')+'</span></div>'
+      +'<button class="bsm" style="margin-top:8px" data-fid="'+escAttr(f.fight_id)+'" onclick="_cdRemoveFight(this.dataset.fid,true)"'+(S.cdBusy?' disabled':'')+'>Remove from card</button></div>';
+  }
+  if(open)html+=_cdFightDetail(b,f,a,bb2);
+  return html+'</div>';
+}
+function _cdToggleFight(fid){const cd=S.cd;if(!cd||!fid)return;cd.openFight=cd.openFight===fid?null:fid;render();}
+function _cdFightDetail(b,f,a,bEn){
+  const sent=f.status==='proposed'||f.status==='confirmed';
+  const side=(en,resp)=>{
+    if(!en)return '';
+    let st;
+    if(resp==='confirmed')st='<span style="color:var(--green-text)">Confirmed</span>';
+    else if(!en.has_app)st='Not on the app';
+    else st=sent?'Waiting':'Not sent yet';
+    const btns=(f.status==='proposed'&&resp==='pending'
+        ?'<button class="bsm" data-fid="'+escAttr(f.fight_id)+'" data-en="'+escAttr(en.entry_id)+'" onclick="_cdConfirmFor(this.dataset.fid,this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>'+escHtml('Confirm for '+_cdFirst(en.name))+'</button>':'')
+      +'<button class="bsm" data-en="'+escAttr(en.entry_id)+'" onclick="openCdPull(this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>Pull out</button>';
+    return '<div style="padding:10px 0;border-top:1px solid var(--border)"><div style="display:flex;align-items:center;gap:10px">'
+      +_cdPersonHead(en,30,13,'<div style="font-size:12px;color:var(--text2)">'+_cdMeta(en)+'</div></div>')
+      +_cdBelt(en.belt,en.degree,en.prog,true)
+      +'</div><div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-left:40px;flex-wrap:wrap"><span style="font-size:12px;color:var(--text2);flex:1;min-width:0">'+st+'</span>'+btns+'</div></div>';
+  };
+  const bill=[['regular','Regular fight'],['main','Main event'],['co_main','Co-main']].map(([v,l])=>'<option value="'+v+'"'+((f.billing||'regular')===v?' selected':'')+'>'+l+'</option>').join('');
+  const fid=escAttr(f.fight_id);
+  return '<div style="padding:0 16px 14px 16px" onclick="event.stopPropagation()">'
+    +'<div style="margin-bottom:10px">'+side(a,f.a_response)+side(bEn,f.b_response)+'</div>'
+    +'<div class="ef" style="margin-bottom:10px">'
+      +'<div class="erow"><div class="elbl">Time</div><input id="cd-ft-'+fid+'" class="einput" type="time" value="'+escAttr(f.start_time?String(f.start_time).slice(0,5):'')+'" data-fid="'+fid+'" onchange="_cdSaveFight(this.dataset.fid)"'+(S.cdBusy?' disabled':'')+' style="flex:1;text-align:right"/></div>'
+      +'<div class="erow"><div class="elbl">Billing</div><select id="cd-fb-'+fid+'" class="esel" data-fid="'+fid+'" onchange="_cdSaveFight(this.dataset.fid)"'+(S.cdBusy?' disabled':'')+'>'+bill+'</select></div>'
+    +'</div>'
+    +'<div style="display:flex"><button class="bdel" style="margin-left:auto" data-fid="'+fid+'" onclick="_cdRemoveFight(this.dataset.fid,false)"'+(S.cdBusy?' disabled':'')+'>Remove fight</button></div>'
+  +'</div>';
+}
+
+// ── page mutations: one RPC, refetch the board, short toast ──────────────────
+async function _cdRun(name,args,okMsg){
+  const cd=S.cd;if(!cd||S.cdBusy)return null;
+  const cli=initSupabase();
+  if(!cli){showSaveToast2('Connection issue. Please try again.','error');return null;}
+  S.cdBusy=true;render();
+  let r;
+  try{r=await cli.rpc(name,args);}catch(e){r={error:e};}
+  S.cdBusy=false;
+  if(!r||r.error){
+    console.warn('[mybjj] '+name+':',r&&r.error);
+    showSaveToast2(friendlyMutationError(r&&r.error),'error');
+    render();return null;
+  }
+  await _cdLoad(cd.ev,true);
+  render();
+  if(okMsg)showSaveToast2(okMsg);
+  return r;
+}
+async function _cdAddFight(entryA,entryB){
+  const cd=S.cd;if(!cd||!entryA||!entryB)return;
+  const r=await _cdRun('challenge_create_fight',{p_event:cd.ev,p_entry_a:entryA,p_entry_b:entryB},'Draft fight added.');
+  if(r&&S.cd){S.cd.open=null;S.cd.sugg=null;render();}
+}
+function _cdConfirmFor(fid,entryId){if(fid&&entryId)_cdRun('challenge_confirm_for',{p_fight:fid,p_entry:entryId},'Confirmed.');}
+// Time and billing go together (the RPC takes both; main/co_main demote the
+// previous one server-side).
+function _cdSaveFight(fid){
+  const t=(document.getElementById('cd-ft-'+fid)||{}).value||'';
+  const bl=(document.getElementById('cd-fb-'+fid)||{}).value||'regular';
+  _cdRun('challenge_update_fight',{p_fight:fid,p_start_time:t?t+':00':null,p_billing:bl},'Saved.');
+}
+// A sent, live fight tells both fighters: confirm first. Drafts and pulled-out
+// fights go straight away (no one was told about a draft; a pulled-out fight is
+// not live).
+function _cdRemoveFight(fid,noConfirm){
+  const b=S.cd&&_cdBoardOf(S.cd.ev);const f=b&&(b.fights||[]).find(x=>x.fight_id===fid);
+  if(!f)return;
+  const sentLive=f.status==='proposed'||f.status==='confirmed';
+  if(sentLive&&!noConfirm){
+    openConfirm({title:'Remove this fight?',message:'Both fighters are told a coach is finding them someone new.',dangerLabel:'Remove',
+      onConfirm:async()=>{S.confirm=null;const r=await _cdRun('challenge_remove_fight',{p_fight:fid},'Fight removed.');if(r&&S.cd)S.cd.openFight=null;}});
+    return;
+  }
+  _cdRun('challenge_remove_fight',{p_fight:fid},'Removed from the card.').then(r=>{if(r&&S.cd){S.cd.openFight=null;render();}});
+}
+
+// ── drag to reorder (pointer events: iPhone Safari has no HTML5 DnD) ──────────
+// Only the grip has touch-action:none, so the page still scrolls everywhere
+// else. Within one section; on drop the FULL order (sections concatenated in
+// display order) goes to challenge_reorder.
+function _cdDragStart(ev){
+  if(_cdDrag||S.cdBusy||!S.cd)return;
+  const grip=ev.currentTarget;const row=grip&&grip.closest('.cd-frow');const sec=row&&row.closest('.cd-sec');
+  if(!row||!sec)return;
+  ev.preventDefault();ev.stopPropagation();
+  const rows=[...sec.querySelectorAll(':scope>.cd-frow')];
+  if(rows.length<2)return;
+  try{grip.setPointerCapture(ev.pointerId);}catch(_){}
+  const rects=rows.map(r=>r.getBoundingClientRect());
+  _cdDrag={id:ev.pointerId,grip,row,sec,rows,rects,from:rows.indexOf(row),to:rows.indexOf(row),y0:ev.clientY,h:rects[rows.indexOf(row)].height};
+  row.style.position='relative';row.style.zIndex='2';row.style.boxShadow='var(--sh-lg)';row.style.background='var(--card)';
+  grip.addEventListener('pointermove',_cdDragMove);
+  grip.addEventListener('pointerup',_cdDragEnd);
+  grip.addEventListener('pointercancel',_cdDragEnd);
+}
+function _cdDragMove(ev){
+  const d=_cdDrag;if(!d||ev.pointerId!==d.id)return;
+  ev.preventDefault();
+  const dy=ev.clientY-d.y0;
+  d.row.style.transform='translateY('+dy+'px)';
+  // target slot: how many other rows' midpoints the finger is below (the
+  // finger, not the row's centre: a pulled-out row is twice as tall)
+  const c=ev.clientY;
+  let to=0;
+  d.rects.forEach((r,k)=>{if(k!==d.from&&c>r.top+r.height/2)to++;});
+  d.to=to;
+  d.rows.forEach((r,k)=>{
+    if(k===d.from)return;
+    let s=0;
+    if(d.from<d.to&&k>d.from&&k<=d.to)s=-d.h;
+    if(d.from>d.to&&k>=d.to&&k<d.from)s=d.h;
+    r.style.transition='transform .15s';r.style.transform=s?'translateY('+s+'px)':'';
+  });
+}
+function _cdDragEnd(ev){
+  const d=_cdDrag;if(!d||ev.pointerId!==d.id)return;
+  _cdDrag=null;
+  d.grip.removeEventListener('pointermove',_cdDragMove);
+  d.grip.removeEventListener('pointerup',_cdDragEnd);
+  d.grip.removeEventListener('pointercancel',_cdDragEnd);
+  d.rows.forEach(r=>{r.style.transform='';r.style.transition='';});
+  d.row.style.position='';d.row.style.zIndex='';d.row.style.boxShadow='';d.row.style.background='';
+  const cd=S.cd;const b=cd&&_cdBoardOf(cd.ev);
+  if(ev.type==='pointercancel'||!b||d.to===d.from||!d.row.isConnected){render();return;}
+  const ids=d.rows.map(r=>r.getAttribute('data-fid'));
+  const moved=ids.splice(d.from,1)[0];ids.splice(d.to,0,moved);
+  const si=+d.sec.getAttribute('data-sec');
+  const secs=_cdSections(b);
+  const full=[];
+  secs.forEach((s,k)=>{(k===si?ids:s.fights.map(f=>f.fight_id)).forEach(x=>full.push(x));});
+  // optimistic: the board shows the new order straight away; the refetch confirms it
+  b.fights=full.map(id=>(b.fights||[]).find(f=>f.fight_id===id)).filter(Boolean);
+  render();
+  _cdRun('challenge_reorder',{p_event:cd.ev,p_fights:full},'Order saved.');
+}
+
+// ── sheets: Add someone, Send, Pull out, Weight (all .cov + .csheet from rApp) ─
+function closeCdSheet(){if(S.cdSheet&&S.cdSheet.busy)return;if(_cdAddTimer){clearTimeout(_cdAddTimer);_cdAddTimer=null;}S.cdSheet=null;render();}
+function _cdSheetWrap(inner){
+  // rConfirmModal's centred dialog (.cov-center.cov-w380), above the page
+  return '<div class="cov cov-center cov-w380" onclick="closeCdSheet()" style="align-items:center;z-index:310"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'+inner+'</div></div>';
+}
+function _cdSheetTitle(t,mb){return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:'+(mb==null?12:mb)+'px">'+escHtml(t)+'</div>';}
+function _cdSheetBtns(cancelLbl,okHtml){
+  const busy=S.cdSheet&&S.cdSheet.busy;
+  return '<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeCdSheet()"'+(busy?' disabled':'')+'>'+cancelLbl+'</button>'+okHtml+'</div>';
+}
+function rCdSheet(){
+  const sh=S.cdSheet;if(!sh||!S.cd)return '';
+  if(sh.kind==='add')return _cdSheetWrap(_cdAddHtml());
+  if(sh.kind==='send')return _cdSheetWrap(_cdSendHtml());
+  if(sh.kind==='pull')return _cdSheetWrap(_cdPullHtml());
+  if(sh.kind==='weight')return _cdSheetWrap(_cdWeightHtml());
+  return '';
+}
+// A sheet's RPC: busy on the button, error keeps the sheet open, success closes
+// it and refetches the board.
+async function _cdSheetRun(name,args,okMsg){
+  const sh=S.cdSheet;const cd=S.cd;if(!sh||sh.busy||!cd)return null;
+  const cli=initSupabase();
+  if(!cli){showSaveToast2('Connection issue. Please try again.','error');return null;}
+  sh.busy=true;render();
+  let r;
+  try{r=await cli.rpc(name,args);}catch(e){r={error:e};}
+  if(S.cdSheet===sh)sh.busy=false;
+  if(!r||r.error){
+    console.warn('[mybjj] '+name+':',r&&r.error);
+    showSaveToast2(friendlyMutationError(r&&r.error),'error');
+    render();return null;
+  }
+  if(S.cdSheet===sh)S.cdSheet=null;
+  if(S.cd){S.cd.open=null;S.cd.sugg=null;S.cd.openFight=null;}
+  await _cdLoad(cd.ev,true);
+  render();
+  if(okMsg)showSaveToast2(typeof okMsg==='function'?okMsg(r.data):okMsg);
+  return r;
+}
+// integer from an input, '' -> null, NaN -> undefined (invalid)
+function _cdInt(id){const v=String((document.getElementById(id)||{}).value||'').trim();if(!v)return null;const n=Number(v);return Number.isInteger(n)?n:undefined;}
+
+// Add someone (c4 / c5)
+let _cdAddTimer=null;
+function openCdAdd(){if(!S.cd)return;S.cdSheet={kind:'add',mode:'member',q:'',res:null,sel:null,busy:false,g:{name:'',gym:'',prog:'adult',belt:'white',deg:'0',age:'',w:'',h:''}};render();setTimeout(()=>{const el=document.getElementById('cd-add-q');if(el)el.focus();},20);}
+function setCdAddMode(m){const sh=S.cdSheet;if(!sh||sh.busy)return;sh.mode=m==='guest'?'guest':'member';render();}
+function _cdAddSetQ(v){
+  const sh=S.cdSheet;if(!sh)return;
+  sh.q=String(v||'');sh.sel=null;
+  if(_cdAddTimer){clearTimeout(_cdAddTimer);_cdAddTimer=null;}
+  const needle=sh.q.trim();
+  if(needle.length<2){sh.res=null;_cdPaint('cd-add-dyn',_cdAddDyn);return;}
+  _cdAddTimer=setTimeout(()=>{_cdAddTimer=null;_cdAddFetch(needle);},250);
+  _cdPaint('cd-add-dyn',_cdAddDyn);
+}
+// search_students_all_units, as the referrer-link picker uses it (debounced,
+// stale-guarded); limited here to the event's gyms and to people without an
+// ACTIVE entry (a withdrawn one can be re-added: challenge_add_student reactivates it).
+async function _cdAddFetch(needle){
+  const cli=initSupabase();if(!cli)return;
+  let rows=null;
+  try{
+    const r=await cli.rpc('search_students_all_units',{p_query:needle});
+    if(r&&r.error){console.warn('[mybjj] search_students_all_units:',r.error.message);return;}
+    rows=r&&r.data;
+  }catch(e){console.warn('[mybjj] search_students_all_units ex:',e);return;}
+  const sh=S.cdSheet;if(!sh||sh.kind!=='add'||!S.cd)return;
+  if(_refNorm(sh.q)!==needle.toLowerCase())return;   // stale
+  const gyms=_cdGymIds(S.cd.ev);
+  const b=_cdBoardOf(S.cd.ev);
+  const active=new Set(((b&&b.entries)||[]).filter(x=>x&&!x.withdrawn&&x.student_id).map(x=>x.student_id));
+  sh.res=(rows||[]).filter(r=>r&&r.id&&gyms.includes(r.unit_id)&&!active.has(r.id)).map(r=>{
+    const u=UNITS.find(x=>x&&x._dbId===r.unit_id)||{};
+    const loc=STUDENTS.find(x=>x&&x._dbId===r.id)||null;   // this unit: profile values to prefill
+    return {id:r.id,name:r.full_name||'',belt:r.belt,deg:r.degree,prog:r.prog||'adult',initials:r.initials,unitName:u.name||'',
+      photoUrl:loc&&loc.photoUrl||null,w:loc?loc.weightKg:null,h:loc?loc.heightCm:null,dob:loc?loc.dob:null};
+  });
+  _cdPaint('cd-add-dyn',_cdAddDyn);
+}
+function _cdAddPick(id){const sh=S.cdSheet;if(!sh||sh.busy)return;sh.sel=sh.sel&&sh.sel.id===id?null:((sh.res||[]).find(x=>x.id===id)||null);_cdPaint('cd-add-dyn',_cdAddDyn);}
+function _cdAddRow(m,on){
+  const a=avStu({prog:m.prog,photoUrl:m.prog==='kids'?null:m.photoUrl,initials:m.initials,belt:m.belt,_dbId:m.id},36);
+  return '<div data-id="'+escAttr(m.id)+'" onclick="_cdAddPick(this.dataset.id)" style="padding:12px 16px;cursor:pointer;border-top:1px solid var(--border);'+(on?'background:var(--input-bg);':'')+'"><div style="display:flex;align-items:center;gap:12px">'+a
+    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+escHtml(m.name)+'</div><div style="font-size:12px;color:var(--text2);margin-top:1px">'+escHtml([m.unitName,beltDef(m.belt,m.prog).label+' belt'].filter(Boolean).join(' · '))+'</div></div>'
+    +_cdBelt(m.belt,m.deg,m.prog,true)+'</div></div>';
+}
+function _cdAddDyn(){
+  const sh=S.cdSheet;if(!sh)return '';
+  const busy=sh.busy;
+  let list='';
+  if(sh.sel)list='<div class="card" style="padding:0;overflow:hidden;margin-bottom:12px"><div style="margin-top:-1px">'+_cdAddRow(sh.sel,true)+'</div></div>';
+  else if(sh.res){
+    list=sh.res.length
+      ?'<div class="card" style="padding:0;overflow:hidden;margin-bottom:12px;max-height:280px;overflow-y:auto"><div style="margin-top:-1px">'+sh.res.map(m=>_cdAddRow(m,false)).join('')+'</div></div>'
+      :'<div style="font-size:13px;color:var(--text3);padding:4px 0 12px">No one free to add matches.</div>';
+  }
+  const m=sh.sel;
+  const first=m?_cdFirst(m.name):'';
+  const ef=m?'<div class="ef">'
+      +'<div class="erow"><div class="elbl">Weight</div><input id="cd-add-w" class="einput" type="number" inputmode="numeric" min="10" max="250" placeholder="Add weight" value="'+escAttr(m.w!=null?m.w:'')+'"/></div>'
+      +'<div class="erow"><div class="elbl">Height</div><input id="cd-add-h" class="einput" type="number" inputmode="numeric" min="80" max="230" placeholder="Add height" value="'+escAttr(m.h!=null?m.h:'')+'"/></div>'
+      +'<div class="erow"><div class="elbl">Birthday</div><input id="cd-add-dob" class="einput" type="date" value="'+escAttr(m.dob?String(m.dob).slice(0,10):'')+'"/></div>'
+    +'</div>':'';
+  const note=m?'<div style="font-size:12px;color:var(--text3);line-height:1.5">'+escHtml('Also saved to '+first+'\'s profile.')+'</div>':'';
+  return list+ef+note+_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="_cdAddMember()"'+((!m||busy)?' disabled':'')+'>'+(busy?'Adding…':escHtml('Add '+(first||'member')))+'</button>');
+}
+function _cdG(k,v){const sh=S.cdSheet;if(sh&&sh.g){sh.g[k]=String(v==null?'':v);if(k==='name'){const bt=document.getElementById('cd-g-ok');if(bt)bt.textContent=_cdFirst(v)?'Add '+_cdFirst(v):'Add guest';}}}
+function _cdGProg(v){const sh=S.cdSheet;if(!sh||!sh.g)return;sh.g.prog=v==='kids'?'kids':'adult';const m=sh.g.prog==='kids'?BK:BA;if(!m[sh.g.belt])sh.g.belt='white';render();}
+function _cdAddHtml(){
+  const sh=S.cdSheet;const busy=sh.busy;
+  const seg='<div class="rsw"><div class="rseg '+(sh.mode==='member'?'active':'')+'" onclick="setCdAddMode(\'member\')">Member</div><div class="rseg '+(sh.mode==='guest'?'active':'')+'" onclick="setCdAddMode(\'guest\')">Guest</div></div>';
+  if(sh.mode==='member'){
+    return _cdSheetTitle('Add someone')+seg+_cdSearchBox('cd-add-q','Search members',sh.q,'_cdAddSetQ',10)+'<div id="cd-add-dyn">'+_cdAddDyn()+'</div>';
+  }
+  const g=sh.g;
+  const belts=Object.keys(g.prog==='kids'?BK:BA).map(k=>'<option value="'+escAttr(k)+'"'+(g.belt===k?' selected':'')+'>'+escHtml((g.prog==='kids'?BK:BA)[k].label)+'</option>').join('');
+  const degs=[0,1,2,3,4].map(n=>'<option value="'+n+'"'+(String(g.deg)===String(n)?' selected':'')+'>'+n+'</option>').join('');
+  const inp=(id,k,ph,type,extra)=>'<input id="'+id+'" class="einput" '+(type?'type="'+type+'" inputmode="numeric" ':'')+'placeholder="'+ph+'" value="'+escAttr(g[k])+'" oninput="_cdG(\''+k+'\',this.value)"'+(extra||'')+'/>';
+  const first=_cdFirst(g.name);
+  return _cdSheetTitle('Add someone')+seg
+    +'<div class="ef">'
+      +'<div class="erow"><div class="elbl">Name</div>'+inp('cd-g-name','name','Full name','',' autocomplete="off"')+'</div>'
+      +'<div class="erow"><div class="elbl">Gym</div>'+inp('cd-g-gym','gym','Their gym','',' autocomplete="off"')+'</div>'
+      +'<div class="erow"><div class="elbl">Group</div><select class="esel" id="cd-g-prog" onchange="_cdGProg(this.value)"><option value="adult"'+(g.prog==='adult'?' selected':'')+'>Adults</option><option value="kids"'+(g.prog==='kids'?' selected':'')+'>Kids</option></select></div>'
+      +'<div class="erow"><div class="elbl">Belt</div><select class="esel" id="cd-g-belt" onchange="_cdG(\'belt\',this.value)">'+belts+'</select></div>'
+      +'<div class="erow"><div class="elbl">Stripes</div><select class="esel" id="cd-g-deg" onchange="_cdG(\'deg\',this.value)">'+degs+'</select></div>'
+      +'<div class="erow"><div class="elbl">Age</div>'+inp('cd-g-age','age','Optional','number',' min="3" max="99"')+'</div>'
+      +'<div class="erow"><div class="elbl">Weight</div>'+inp('cd-g-w','w','Add weight','number',' min="10" max="250"')+'</div>'
+      +'<div class="erow"><div class="elbl">Height</div>'+inp('cd-g-h','h','Optional','number',' min="80" max="230"')+'</div>'
+    +'</div>'
+    +'<div style="font-size:12px;color:var(--text3);line-height:1.5">Guests aren\'t on the app. You confirm their fights.</div>'
+    +_cdSheetBtns('Cancel','<button id="cd-g-ok" class="bblue" style="flex:1" onclick="_cdAddGuest()"'+(busy?' disabled':'')+'>'+(busy?'Adding…':escHtml(first?'Add '+first:'Add guest'))+'</button>');
+}
+function _cdRange(v,lo,hi,label){
+  if(v===undefined){showSaveToast2(label+' must be a whole number.','error');return false;}
+  if(v!=null&&(v<lo||v>hi)){showSaveToast2(label+' must be between '+lo+' and '+hi+'.','error');return false;}
+  return true;
+}
+function _cdAddMember(){
+  const sh=S.cdSheet;if(!sh||!sh.sel||!S.cd)return;
+  const w=_cdInt('cd-add-w'),h=_cdInt('cd-add-h');
+  if(!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
+  const dob=(document.getElementById('cd-add-dob')||{}).value||null;
+  const first=_cdFirst(sh.sel.name);
+  _cdSheetRun('challenge_add_student',{p_event:S.cd.ev,p_student:sh.sel.id,p_weight_kg:w,p_height_cm:h,p_dob:dob||null},first+' added.');
+}
+function _cdAddGuest(){
+  const sh=S.cdSheet;if(!sh||!S.cd)return;
+  const g=sh.g;
+  const name=String(g.name||'').trim(),gym=String(g.gym||'').trim();
+  if(!name||!gym){showSaveToast2('Name and gym are required.','error');return;}
+  const age=_cdInt('cd-g-age'),w=_cdInt('cd-g-w'),h=_cdInt('cd-g-h');
+  if(!_cdRange(age,3,99,'Age')||!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
+  _cdSheetRun('challenge_add_guest',{p_event:S.cd.ev,p_name:name,p_gym:gym,p_belt:g.belt||'white',p_prog:g.prog==='kids'?'kids':'adult',
+    p_degree:parseInt(g.deg,10)||0,p_age:age,p_weight_kg:w,p_height_cm:h},_cdFirst(name)+' added.');
+}
+
+// Send (c7): the ids SHOWN are the ids sent, never null (another coach may have
+// added a draft since).
+function openCdSend(){
+  const b=S.cd&&_cdBoardOf(S.cd.ev);if(!b||S.cdBusy)return;
+  const ids=(b.fights||[]).filter(f=>f.status==='draft').map(f=>f.fight_id);
+  if(!ids.length)return;
+  S.cdSheet={kind:'send',ids,busy:false};render();
+}
+function _cdSendHtml(){
+  const sh=S.cdSheet;const b=_cdBoardOf(S.cd.ev);
+  const fs=sh.ids.map(id=>(b&&b.fights||[]).find(f=>f.fight_id===id)).filter(Boolean);
+  const n=sh.ids.length;
+  const guests=[];
+  fs.forEach(f=>[f.entry_a,f.entry_b].forEach(id=>{const en=_cdEntry(b,id);if(en&&en.is_guest&&!guests.includes(en))guests.push(en);}));
+  const txt='Each fighter gets a notification to confirm, parents for kids.'+guests.map(g=>' '+g.name+' is a guest, so you confirm for them.').join('');
+  const rows=fs.map((f,i)=>{
+    const a=_cdEntry(b,f.entry_a),c=_cdEntry(b,f.entry_b);
+    return '<div style="display:flex;align-items:center;gap:10px;padding:10px 14px;'+(i?'border-top:1px solid var(--border)':'')+'"><div style="width:40px;flex-shrink:0;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:15px;color:var(--text)">'+escHtml(f.start_time?String(f.start_time).slice(0,5):'—')+'</div>'
+      +'<div style="flex:1;min-width:0;font-size:14px;color:var(--text)">'+escHtml(a?a.name:'?')+' <span style="font-family:\'Bebas Neue\',sans-serif;color:var(--text3);font-size:14px">VS</span> '+escHtml(c?c.name:'?')+'</div></div>';
+  }).join('');
+  const lbl='Send '+n+(n===1?' fight':' fights');
+  return _cdSheetTitle(lbl,6)
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:14px">'+escHtml(txt)+'</div>'
+    +'<div class="card" style="padding:0;overflow:hidden">'+rows+'</div>'
+    +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="_cdSend()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Sending…':escHtml(lbl))+'</button>');
+}
+function _cdSend(){
+  const sh=S.cdSheet;if(!sh||!S.cd)return;
+  _cdSheetRun('challenge_send_fights',{p_event:S.cd.ev,p_fights:sh.ids.slice()},n=>{const k=Number(n)||0;return 'Sent '+k+(k===1?' fight.':' fights.');});
+}
+
+// Pull out (c8)
+function openCdPull(entryId){const b=S.cd&&_cdBoardOf(S.cd.ev);if(!b||!_cdEntry(b,entryId)||S.cdBusy)return;S.cdSheet={kind:'pull',entry:entryId,busy:false};render();}
+function _cdPullHtml(){
+  const sh=S.cdSheet;const b=_cdBoardOf(S.cd.ev);
+  const en=_cdEntry(b,sh.entry);if(!en)return '';
+  const f=_cdLiveFight(b,en.entry_id);
+  const other=_cdOpponent(b,f,en.entry_id);
+  const on=other?other.name:'their opponent';
+  let txt;
+  if(f&&f.status!=='draft')txt=on+' goes back to Without a fight and gets a notification.';
+  else if(f)txt='The draft fight with '+on+' is removed.';
+  else txt='They come off the sign up list.';
+  const pc=_cdPullsClose(S.cd.ev);
+  const late=!!(pc&&dk(TODAY)>pc);
+  return _cdSheetTitle('Pull out '+en.name,6)
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+escHtml(txt)+'</div>'
+    +(late?'<div style="background:var(--amber-bg);border:1px solid var(--amber-border);color:var(--amber-text);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;margin-bottom:12px">'+escHtml('Marked late: pull outs closed '+_dowDM(pc)+'.')+'</div>':'')
+    +'<div class="ef"><div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:2px">Reason</div><textarea id="cd-pull-reason" class="einput" dir="ltr" style="min-height:56px;text-align:left;direction:ltr;resize:vertical" placeholder="Optional. Only coaches see it."></textarea></div></div>'
+    +_cdSheetBtns('Cancel','<button style="flex:1;background:var(--red);color:#fff;border:none;border-radius:10px;padding:13px;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:15px;cursor:pointer'+(sh.busy?';opacity:.6':'')+'" onclick="_cdPull()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Working…':'Pull out')+'</button>');
+}
+function _cdPull(){
+  const sh=S.cdSheet;if(!sh)return;
+  const reason=String((document.getElementById('cd-pull-reason')||{}).value||'').trim();
+  const b=_cdBoardOf(S.cd.ev);const en=_cdEntry(b,sh.entry);
+  _cdSheetRun('challenge_staff_pull_out',{p_entry:sh.entry,p_reason:reason||null},(en?_cdFirst(en.name):'They')+' pulled out.');
+}
+
+// Edit details (c3b): weight and height
+function openCdWeight(entryId){const b=S.cd&&_cdBoardOf(S.cd.ev);if(!b||!_cdEntry(b,entryId)||S.cdBusy)return;S.cdSheet={kind:'weight',entry:entryId,busy:false};render();}
+function _cdWeightHtml(){
+  const sh=S.cdSheet;const en=_cdEntry(_cdBoardOf(S.cd.ev),sh.entry);if(!en)return '';
+  return _cdSheetTitle(en.name+' · details')
+    +'<div class="ef">'
+      +'<div class="erow"><div class="elbl">Weight</div><input id="cd-w-w" class="einput" type="number" inputmode="numeric" min="10" max="250" placeholder="Add weight" value="'+escAttr(en.weight_kg!=null?en.weight_kg:'')+'"/></div>'
+      +'<div class="erow"><div class="elbl">Height</div><input id="cd-w-h" class="einput" type="number" inputmode="numeric" min="80" max="230" placeholder="Add height" value="'+escAttr(en.height_cm!=null?en.height_cm:'')+'"/></div>'
+    +'</div>'
+    +(en.is_guest?'':'<div style="font-size:12px;color:var(--text3);line-height:1.5">'+escHtml('Also saved to '+_cdFirst(en.name)+'\'s profile.')+'</div>')
+    +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="_cdSaveWeight()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Saving…':'Save')+'</button>');
+}
+function _cdSaveWeight(){
+  const sh=S.cdSheet;if(!sh)return;
+  const en=_cdEntry(_cdBoardOf(S.cd.ev),sh.entry);if(!en)return;
+  const w=_cdInt('cd-w-w'),h=_cdInt('cd-w-h');
+  if(!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
+  // challenge_update_entry SETS weight (null clears it): a blank box only
+  // passes when there was no weight to begin with.
+  if(w==null&&en.weight_kg!=null){showSaveToast2('Enter a weight.','error');return;}
+  _cdSheetRun('challenge_update_entry',{p_entry:sh.entry,p_weight_kg:w,p_height_cm:h},'Saved.');
+}
+
+// Notification: a staff pull out opens Matchmaking on Sign ups.
+function _cdOpenFromNotif(evDbId){
+  const e=evDbId?EVENTS.find(x=>x&&x._dbId===evDbId):null;
+  if(!e){showSaveToast2('That Challenge Day isn\'t in this unit\'s events.','error',5000);render();return;}   // stay in the inbox
+  S.inboxOpen=false;
+  S.tab='schedule';S.schedMode='events';
+  openCd(evDbId,'signups');
+}
 // Batch event-facepile — full roster subview opened by tapping a
 // Competing / Supporting row on the event card. Same .sub open slide-
 // in pattern as rStuAttList; lives in the rSub() registry. The
@@ -14841,7 +15673,28 @@ function eventsLoadMore(){S.eventsShown=(S.eventsShown||5)+10;render();}
 function rEEdit(){
   const isNew=!S.editEv;
   const e=S.editEv||{title:'',_dateIso:'',type:'competition',desc:'',link:''};
-  const typeOpts=[['competition','Competition'],['social','Social']].map(([v,l])=>'<option value="'+v+'"'+(e.type===v?' selected':'')+'>'+l+'</option>').join('');
+  // Challenge Day 2B: 'challenge_day' is offered on ADD only. Editing one keeps
+  // the type fixed (label + hidden #ev-type, so saveEv reads it the same way);
+  // editing any other type never offers it.
+  const isCD=!isNew&&e.type==='challenge_day';
+  const typeOpts=[['competition','Competition'],['social','Social']].concat(isNew?[['challenge_day','Challenge Day']]:[])
+    .map(([v,l])=>'<option value="'+v+'"'+(e.type===v?' selected':'')+'>'+l+'</option>').join('');
+  const typeRow=isCD
+    ?'<div class="erow"><div class="elbl">Type</div><div class="einput" style="flex:1;text-align:right;color:var(--text)">Challenge Day</div><input type="hidden" id="ev-type" value="challenge_day"/></div>'
+    :'<div class="erow"><div class="elbl">Type</div><select class="esel" id="ev-type" onchange="_evTypeChanged(this.value)">'+typeOpts+'</select></div>';
+  // Gyms / Sign ups close / Pull outs close: in the DOM always, shown only for
+  // Challenge Day (_evTypeChanged flips display, no re-render, typed values stay).
+  const cdShow=(e.type==='challenge_day')?'':'display:none';
+  const _chosen=(e.unitDbIds&&e.unitDbIds.length)?e.unitDbIds:null;
+  const gymChips=UNITS.filter(u=>u&&u.active&&u._dbId).map(u=>{
+    const on=_chosen?_chosen.includes(u._dbId):true;   // all on by default
+    return '<button type="button" class="ev-gym'+(on?' on':'')+'" data-uid="'+escAttr(u._dbId)+'" aria-pressed="'+(on?'true':'false')+'" onclick="_evGymToggle(this)">'+escHtml(u.name)+'</button>';
+  }).join('');
+  const _dIn='flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none';
+  const cdRows='<div class="erow ev-cdrow" style="align-items:flex-start;'+cdShow+'"><div class="elbl" style="padding-top:6px">Gyms</div><div id="ev-gyms" style="flex:1;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end">'+gymChips+'</div></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(e.signupsCloseOn||'')+'" aria-label="Sign ups close" style="'+_dIn+'"/></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(e.pullsCloseOn||'')+'" aria-label="Pull outs close" style="'+_dIn+'"/></div>';
+  const cdNote='<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Members can sign up until Sign ups close. Pull outs after Pull outs close are marked late.</div>';
   // Batch events-form-polish — Date is now a native calendar picker
   // (type=date), prefilled from the ISO column (events.date, NOT NULL).
   // Description textarea overrides .einput's text-align:right (a rule
@@ -14856,10 +15709,11 @@ function rEEdit(){
     +'<div class="cpg-body"><div class="ef">'
     +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(e.title)+'" placeholder="Event name"/></div>'
     +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
-    +'<div class="erow"><div class="elbl">Type</div><select class="esel" id="ev-type">'+typeOpts+'</select></div>'
+    +typeRow+cdRows
     +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(e.desc)+'</textarea></div>'
     +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+(e.link||'')+'" placeholder="https://... (optional)"/></div>'
     +'</div>'
+    +cdNote
     +'</div><div class="cpg-foot">'
     +(!isNew?'<button class="bdel" onclick="delEv(\''+e.id+'\')">Delete</button>':'')
     +'<button class="bsm" onclick="closeEEdit()">Cancel</button><button class="bblue" onclick="saveEv()">Save</button></div></div></div>';
@@ -16569,7 +17423,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -21086,7 +21940,7 @@ async function _fetchUnitScoped(c){
     // for late attendance. getDC / _occFor decide per date (_clsRunsOn).
     c.from('classes').select('id,unit_id,day_of_week,time,type,uniform,level,legacy_id,duration_minutes,audience,active,ends_on,instructor_id,instructor:staff(id,full_name,initials,belt,degree,role_title,photo_url)').eq('active',true).or('ends_on.is.null,ends_on.gte.'+ATT_WIN_FROM).order('day_of_week').order('time'),
     _fetchAllPromotions(c),
-    c.from('events').select('id,legacy_id,title,date,date_text,type,description,link,competing_legacy_ids,supporting_legacy_ids,unit_legacy_ids,unit_ids').order('date'),
+    c.from('events').select('id,legacy_id,title,date,date_text,type,description,link,competing_legacy_ids,supporting_legacy_ids,unit_legacy_ids,unit_ids,signups_close_on,pullouts_close_on').order('date'),
     c.from('programme_weeks').select('id,legacy_id,week_index,week_start,unit_id,theme,color,programs,stand_up,ground,notes').order('week_start'),
     _fetchAllAttendance(c,ATT_WIN_FROM,ATT_WIN_TO),
     // Etapa 5 — feedback hydrated from public.feedback. RLS scopes
@@ -21282,7 +22136,7 @@ function _applyUnitScoped(res,uMap){
   if(ev.data){
     // MOCK-FIX — empty array clears EVENTS so the feed empty state
     // renders instead of a stale mock seed.
-    EVENTS=ev.data.map(r=>({id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[]}));
+    EVENTS=ev.data.map(_evRowToLocal);   // Challenge Day 2B: ONE mapper (saveEv uses it too)
     got=true;
   }else if(ev.error){console.warn('[mybjj] hydrate events:',ev.error);EVENTS=[];}
   if(pw.data){
@@ -24458,6 +25312,9 @@ function openNotif(id){
     if(_lbVisible()){openLeaderboard();return;}
     render();return;
   }
+  // Challenge Day 2B: a pull out (staff) opens Matchmaking on Sign ups. The
+  // member-side challenge_* types stay as they are (Phase 2C).
+  if(t==='challenge_pull_out'&&isStaffOrOwner()){_cdOpenFromNotif(md.event_id||null);return;}
   // admin_message and any unknown type: just close the inbox so the
   // user returns to whatever they were doing. Mark-as-read already ran.
   S.inboxOpen=false;render();
@@ -27568,6 +28425,17 @@ async function toggleEv(id,intent){
 function openAddEv(){S.addEv=true;S.editEv=null;render();}
 function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;S.editEv={...e};S.addEv=false;render();}
 function closeEEdit(){S.editEv=null;S.addEv=false;render();}
+// Challenge Day 2B — the editor's type switch shows/hides the Challenge Day rows
+// in place (no render: what was typed in Title/Date/Description survives).
+function _evTypeChanged(v){
+  const show=v==='challenge_day';
+  document.querySelectorAll('.ev-cdrow').forEach(el=>{el.style.display=show?'':'none';});
+}
+function _evGymToggle(btn){
+  if(!btn)return;
+  const on=!btn.classList.contains('on');
+  btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',on?'true':'false');
+}
 // Batch events-persist — saveEv writes to public.events (was local-only,
 // changes evaporated on refresh). Column mapping:
 //   form title  → events.title
@@ -27583,8 +28451,12 @@ function closeEEdit(){S.editEv=null;S.addEv=false;render();}
 // the local id stays stable. The local-only `options` field was dropped
 // (no DB column; UI fallback at rEvents shows both RSVP buttons when
 // e.options is absent).
+// THE events row -> EVENTS entry mapper (hydrate and saveEv). Challenge Day 2B:
+// signupsCloseOn / pullsCloseOn are the 191 deadlines ('YYYY-MM-DD' or null).
 function _evRowToLocal(r){
-  return{id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[]};
+  return{id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[],
+    signupsCloseOn:r.signups_close_on?String(r.signups_close_on).slice(0,10):null,
+    pullsCloseOn:r.pullouts_close_on?String(r.pullouts_close_on).slice(0,10):null};
 }
 async function saveEv(){
   const title=((document.getElementById('ev-title')||{}).value||'').trim();
@@ -27594,6 +28466,20 @@ async function saveEv(){
   const link=((document.getElementById('ev-link')||{}).value||'').trim();
   if(!title){alert('Title is required.');return;}
   if(!dateIso){alert('Date is required.');return;}
+  // Challenge Day 2B: both deadlines, each on or before the event (the DB CHECK
+  // events_challenge_deadlines_chk refuses it too; this says why first), and the
+  // gyms are the ones picked, not the current unit.
+  const isCD=type==='challenge_day';
+  let cdGyms=null,sClose=null,pClose=null;
+  if(isCD){
+    sClose=(document.getElementById('ev-sclose')||{}).value||'';
+    pClose=(document.getElementById('ev-pclose')||{}).value||'';
+    if(!sClose||!pClose){showSaveToast2('Challenge Day needs both dates: Sign ups close and Pull outs close.','error',5000);return;}
+    if(sClose>dateIso||pClose>dateIso){showSaveToast2('Sign ups close and Pull outs close must be on or before the event date.','error',5000);return;}
+    const ids=[...document.querySelectorAll('#ev-gyms .ev-gym.on')].map(b=>b.getAttribute('data-uid')).filter(Boolean);
+    cdGyms=UNITS.filter(u=>u&&u._dbId&&ids.includes(u._dbId));
+    if(!cdGyms.length){showSaveToast2('Pick at least one gym.','error');return;}
+  }
   const cli=initSupabase();
   if(!cli){showSaveToast2('Connection issue','error');return;}
   const curUnit=UNITS.find(u=>u.name===S.unit);
@@ -27610,6 +28496,12 @@ async function saveEv(){
     unit_legacy_ids:uid?[uid]:[],
     unit_ids:uDbId?[uDbId]:[]
   };
+  if(isCD){
+    payload.unit_legacy_ids=cdGyms.map(u=>u.id).filter(Boolean);
+    payload.unit_ids=cdGyms.map(u=>u._dbId);
+    payload.signups_close_on=sClose;
+    payload.pullouts_close_on=pClose;
+  }
   if(S.addEv){
     payload.legacy_id='ev'+Date.now();
     payload.competing_legacy_ids=[];
@@ -27635,15 +28527,16 @@ async function saveEv(){
       // Preserve competing/supporting RSVPs (toggled by a separate code
       // path) — only refresh the fields the editor controls.
       const fresh=_evRowToLocal(r.data);
-      EVENTS[idx]={...EVENTS[idx],title:fresh.title,date:fresh.date,_dateIso:fresh._dateIso,type:fresh.type,desc:fresh.desc,link:fresh.link,units:fresh.units,unitDbIds:fresh.unitDbIds};
+      EVENTS[idx]={...EVENTS[idx],title:fresh.title,date:fresh.date,_dateIso:fresh._dateIso,type:fresh.type,desc:fresh.desc,link:fresh.link,units:fresh.units,unitDbIds:fresh.unitDbIds,signupsCloseOn:fresh.signupsCloseOn,pullsCloseOn:fresh.pullsCloseOn};
     }
   }
   closeEEdit();
   showSaveToast2('Event saved.');
 }
 async function delEv(id){
-  if(!confirm('Delete this event?'))return;
   const e=EVENTS.find(x=>x.id===id);
+  // Challenge Day 2B: entries and fights go with it (FK on delete cascade).
+  if(!confirm(e&&e.type==='challenge_day'?'Delete this event? Its sign ups and fights are deleted too.':'Delete this event?'))return;
   if(!e){closeEEdit();return;}
   if(!e._dbId){
     // Local-only ghost (shouldn't happen after this batch but defensive).
