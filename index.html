@@ -15120,8 +15120,32 @@ function _cdWhy(en,c){
   else{const d=Math.round(w1-w0);bits.push(d===0?'same weight':Math.abs(d)+' kg '+(d>0?'heavier':'lighter'));}
   const a0=n(en&&en.age),a1=n(c&&c.age);
   if(a0!=null&&a1!=null&&!isNaN(a0)&&!isNaN(a1)){const d=Math.round(a1-a0);bits.push(d===0?'same age':Math.abs(d)+(Math.abs(d)===1?' yr ':' yrs ')+(d>0?'older':'younger'));}
+  // 204: the candidate's sex is not set where the same-sex rule applies (an adult or a 13+ on either side)
+  if(c&&_cdSexNorm(c.gender)==null&&!(_cdKidU13(en&&en.prog,en&&en.age)&&_cdKidU13(c.prog,c.age)))bits.push('<span style="color:var(--amber-text)">sex not set</span>');
   return bits.join(' · ');
 }
+// 204 — THE same-sex rule. TWIN of supabase/204_challenge_same_sex.sql _challenge_gender_norm /
+// _challenge_sex_ok (keep both in step): "Never adults or teens cross gender, but kids yes."
+// Sex: trim + lower, male/m and female/f; anything else (Other, empty) is not set.
+// Not set on either side: allowed (the coach decides). Same: allowed. Different: only when
+// both are kids (prog 'kids') under 13; a kid with no age counts as under 13.
+function _cdSexNorm(g){const v=String(g==null?'':g).trim().toLowerCase();return (v==='male'||v==='m')?'male':(v==='female'||v==='f')?'female':null;}
+function _cdKidU13(prog,age){return prog==='kids'&&(age==null||age===''||Number(age)<13);}
+function _cdSexOk(aG,aAge,aProg,bG,bAge,bProg){
+  const a=_cdSexNorm(aG),b=_cdSexNorm(bG);
+  if(a==null||b==null||a===b)return true;
+  return _cdKidU13(aProg,aAge)&&_cdKidU13(bProg,bAge);
+}
+// the Sex select's value: 'Male' / 'Female' / '' (Not set)
+function _cdSexVal(g){const n=_cdSexNorm(g);return n==='male'?'Male':n==='female'?'Female':'';}
+function _cdSexSelect(id,val,onch){
+  return '<select class="esel" id="'+id+'"'+(onch?' onchange="'+onch+'"':'')+'>'
+    +[['','Not set'],['Male','Male'],['Female','Female']].map(o=>'<option value="'+o[0]+'"'+(val===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')
+    +'</select>';
+}
+// 204: the server's same-sex refusal is shown as it is (friendlyMutationError would hide it)
+const _CD_SEX_MSG='Adults and teens are only matched with the same sex.';
+function _cdErrMsg(err){const m=String(err&&err.message||'');return m.indexOf(_CD_SEX_MSG)>=0?_CD_SEX_MSG:friendlyMutationError(err);}
 // 203: INVITED (grey, like GUEST) while an invitation is open (challenge_board 'invited').
 function _cdTags(en){return (en&&en.is_guest?_CD_GUEST():'')+(en&&en.invited?_cdTag('INVITED','grey'):'');}
 // Sydney calendar day of a timestamp, and "today 9:12" / "Fri 5 Dec".
@@ -15375,7 +15399,7 @@ function _cdMemHtml(){
   const b=_cdBoardOf(cd.ev);
   const en=_cdEntry(b,sg.entry)||{};
   const q=String(sg.q||'').trim().toLowerCase();
-  const all=(m.rows||[]).filter(r=>r&&_cdMatchQ(r,q));
+  const all=(m.rows||[]).filter(r=>r&&_cdMatchQ(r,q)&&_cdSexOk(en.gender,en.age,en.prog,r.gender,r.age,r.prog));   // 204 twin
   const rows=m.more?all.slice(0,10):all.slice(0,3);
   const head='<div class="ev-stat-k" style="margin:14px 0 2px">Not signed up yet</div>'
     +'<div style="font-size:12px;color:var(--text3);margin-bottom:2px">'+escHtml('Members close to '+(_cdFirst(en.name)||'them')+'. Only coaches see this.')+'</div>';
@@ -15414,9 +15438,9 @@ function _cdSuggRows(){
   if(sg.err)return '<div style="font-size:13px;color:var(--text2);padding:8px 0">Couldn\'t load suggestions. Close and open the row to try again.</div>';
   const b=_cdBoardOf(cd.ev);
   const q=String(sg.q||'').trim().toLowerCase();
-  const rows=(sg.rows||[]).filter(r=>r&&_cdMatchQ(r,q));
-  // 203 (mock k0): nobody else signed up in this group, or all of them already have a fight
   const me0=_cdEntry(b,sg.entry);
+  const rows=(sg.rows||[]).filter(r=>r&&_cdMatchQ(r,q)&&_cdSexOk(me0&&me0.gender,me0&&me0.age,me0&&me0.prog,r.gender,r.age,r.prog));   // 204 twin
+  // 203 (mock k0): nobody else signed up in this group, or all of them already have a fight
   const others=(b&&b.entries||[]).some(x=>x&&x.entry_id!==sg.entry&&!x.withdrawn&&x.prog===(me0&&me0.prog));
   if(!rows.length)return '<div style="font-size:13px;color:var(--text3);padding:8px 0">'+(q?'No one matches.':(others?'Nobody else in this group is free right now.':'Nobody else in this group has signed up yet.'))+'</div>';
   return rows.map((r,i)=>{
@@ -15534,7 +15558,7 @@ async function _cdRun(name,args,okMsg){
   S.cdBusy=false;
   if(!r||r.error){
     console.warn('[mybjj] '+name+':',r&&r.error);
-    showSaveToast2(friendlyMutationError(r&&r.error),'error');
+    showSaveToast2(_cdErrMsg(r&&r.error),'error');
     render();return null;
   }
   await _cdLoad(cd.ev,true);
@@ -15664,7 +15688,7 @@ async function _cdSheetRun(name,args,okMsg){
   if(S.cdSheet===sh)sh.busy=false;
   if(!r||r.error){
     console.warn('[mybjj] '+name+':',r&&r.error);
-    showSaveToast2(friendlyMutationError(r&&r.error),'error');
+    showSaveToast2(_cdErrMsg(r&&r.error),'error');
     render();return null;
   }
   if(S.cdSheet===sh)S.cdSheet=null;
@@ -15711,7 +15735,7 @@ function _cdInt(id){const v=String((document.getElementById(id)||{}).value||'').
 
 // Add someone (c4 / c5)
 let _cdAddTimer=null;
-function openCdAdd(){if(!S.cd)return;S.cdSheet={kind:'add',mode:'member',q:'',res:null,sel:null,busy:false,g:{name:'',gym:'',prog:'adult',belt:'white',deg:'0',age:'',w:'',h:''}};render();setTimeout(()=>{const el=document.getElementById('cd-add-q');if(el)el.focus();},20);}
+function openCdAdd(){if(!S.cd)return;S.cdSheet={kind:'add',mode:'member',q:'',res:null,sel:null,busy:false,g:{name:'',gym:'',prog:'adult',belt:'white',deg:'0',age:'',w:'',h:'',sex:''}};render();setTimeout(()=>{const el=document.getElementById('cd-add-q');if(el)el.focus();},20);}
 function setCdAddMode(m){const sh=S.cdSheet;if(!sh||sh.busy)return;sh.mode=m==='guest'?'guest':'member';render();}
 function _cdAddSetQ(v){
   const sh=S.cdSheet;if(!sh)return;
@@ -15791,6 +15815,7 @@ function _cdAddHtml(){
       +'<div class="erow"><div class="elbl">Name</div>'+inp('cd-g-name','name','Full name','',' autocomplete="off"')+'</div>'
       +'<div class="erow"><div class="elbl">Gym</div>'+inp('cd-g-gym','gym','Their gym','',' autocomplete="off"')+'</div>'
       +'<div class="erow"><div class="elbl">Group</div><select class="esel" id="cd-g-prog" onchange="_cdGProg(this.value)"><option value="adult"'+(g.prog==='adult'?' selected':'')+'>Adults</option><option value="kids"'+(g.prog==='kids'?' selected':'')+'>Kids</option></select></div>'
+      +'<div class="erow"><div class="elbl">Sex</div>'+_cdSexSelect('cd-g-sex',g.sex||'','_cdG(\'sex\',this.value)')+'</div>'
       +'<div class="erow"><div class="elbl">Belt</div><select class="esel" id="cd-g-belt" onchange="_cdG(\'belt\',this.value)">'+belts+'</select></div>'
       +'<div class="erow"><div class="elbl">Stripes</div><select class="esel" id="cd-g-deg" onchange="_cdG(\'deg\',this.value)">'+degs+'</select></div>'
       +'<div class="erow"><div class="elbl">Age</div>'+inp('cd-g-age','age','Optional','number',' min="3" max="99"')+'</div>'
@@ -15821,7 +15846,7 @@ function _cdAddGuest(){
   const age=_cdInt('cd-g-age'),w=_cdInt('cd-g-w'),h=_cdInt('cd-g-h');
   if(!_cdRange(age,3,99,'Age')||!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
   _cdSheetRun('challenge_add_guest',{p_event:S.cd.ev,p_name:name,p_gym:gym,p_belt:g.belt||'white',p_prog:g.prog==='kids'?'kids':'adult',
-    p_degree:parseInt(g.deg,10)||0,p_age:age,p_weight_kg:w,p_height_cm:h},_cdFirst(name)+' added.');
+    p_degree:parseInt(g.deg,10)||0,p_age:age,p_weight_kg:w,p_height_cm:h,p_gender:g.sex||null},_cdFirst(name)+' added.');
 }
 
 // Send (c7): the ids SHOWN are the ids sent, never null (another coach may have
@@ -15882,7 +15907,7 @@ function _cdPull(){
   _cdSheetRun('challenge_staff_pull_out',{p_entry:sh.entry,p_reason:reason||null},(en?_cdFirst(en.name):'They')+' pulled out.');
 }
 
-// Edit details (c3b): weight and height
+// Edit details (c3b): weight, height and (204) sex
 function openCdWeight(entryId){const b=S.cd&&_cdBoardOf(S.cd.ev);if(!b||!_cdEntry(b,entryId)||S.cdBusy)return;S.cdSheet={kind:'weight',entry:entryId,busy:false};render();}
 function _cdWeightHtml(){
   const sh=S.cdSheet;const en=_cdEntry(_cdBoardOf(S.cd.ev),sh.entry);if(!en)return '';
@@ -15890,6 +15915,7 @@ function _cdWeightHtml(){
     +'<div class="ef">'
       +'<div class="erow"><div class="elbl">Weight</div><input id="cd-w-w" class="einput" type="number" inputmode="numeric" min="10" max="250" placeholder="Add weight" value="'+escAttr(en.weight_kg!=null?en.weight_kg:'')+'"/></div>'
       +'<div class="erow"><div class="elbl">Height</div><input id="cd-w-h" class="einput" type="number" inputmode="numeric" min="80" max="230" placeholder="Add height" value="'+escAttr(en.height_cm!=null?en.height_cm:'')+'"/></div>'
+      +'<div class="erow"><div class="elbl">Sex</div>'+_cdSexSelect('cd-w-sex',_cdSexVal(en.gender))+'</div>'
     +'</div>'
     +(en.is_guest?'':'<div style="font-size:12px;color:var(--text3);line-height:1.5">'+escHtml('Also saved to '+_cdFirst(en.name)+'\'s profile.')+'</div>')
     +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="_cdSaveWeight()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Saving…':'Save')+'</button>');
@@ -15902,7 +15928,11 @@ function _cdSaveWeight(){
   // challenge_update_entry SETS weight (null clears it): a blank box only
   // passes when there was no weight to begin with.
   if(w==null&&en.weight_kg!=null){showSaveToast2('Enter a weight.','error');return;}
-  _cdSheetRun('challenge_update_entry',{p_entry:sh.entry,p_weight_kg:w,p_height_cm:h},'Saved.');
+  const args={p_entry:sh.entry,p_weight_kg:w,p_height_cm:h};
+  // 204: p_gender only when the select changed ('' = Not set), so an 'Other' on the profile is kept
+  const sx=document.getElementById('cd-w-sex');
+  if(sx&&sx.value!==_cdSexVal(en.gender))args.p_gender=sx.value;
+  _cdSheetRun('challenge_update_entry',args,'Saved.');
 }
 
 // Notification: a staff pull out opens Matchmaking on Sign ups.
