@@ -674,7 +674,7 @@ let TOKEN=null,P=null,list=[],idx=-1,dwell=15000,dwellStart=0,inflight=false;
 // 190: this file's build. BUMP IT WITH EVERY CHANGE TO tv.html: a TV that has the
 // page open (or a player that cached it) checks the published file every 10
 // minutes and reloads at the end of a show when the build there is different.
-const TV_BUILD='tv199';
+const TV_BUILD='tv200';
 const BUILD_RE=new RegExp('const TV_'+'BUILD=\'([A-Za-z0-9._-]+)\'');
 const BUILD_EVERY_MS=10*60000;
 let buildNext=0,buildNew=null;
@@ -704,15 +704,91 @@ const beltKey=b=>String(b||'').toLowerCase().split(/[\/\-\s]/)[0];
 const isMinor=(p,kidFallback)=>(p&&typeof p.minor==='boolean')?p.minor:!!kidFallback;
 // every name the TV prints: first and last name only; a minor keeps the payload's "First L."; Anonymous stays
 function tvName(p){if(isMinor(p,false))return String(p.name||'');const w=String(p.name||'').trim().split(/\s+/);return w.length>2?w[0]+' '+w[w.length-1]:w.join(' ');}
+/* ---------- photo cache: each photo downloads once (by photo_key) ---------- */
+// tv-show signs every photo afresh on each poll, so its photo_url changes every
+// minute and is never put in an <img>. photo_key (sha256 of the storage path, first
+// 24 hex) is the same for the same photo: the blob is kept in memory as an object
+// URL and in Cache Storage under /tv-photo/<key> across reloads (memory only where
+// Cache Storage is missing). A new photo = a new key = one download. A failed key
+// is retried at most once per 10 minutes. Keys not in the latest payload are evicted.
+const PH_CACHE='tv-photos-v1',PH_MAX=300,PH_RETRY_MS=600000;
+const phUrl=new Map(),phFly=new Map(),phFail=new Map();
+let phTimer=null;
+const phReq=k=>new Request(new URL('/tv-photo/'+k,location.href).href);
+async function phStore(){try{return (typeof caches!=='undefined')?await caches.open(PH_CACHE):null;}catch(_){return null;}}
+function phSet(k,blob){
+  if(phUrl.has(k))return;
+  phUrl.set(k,URL.createObjectURL(blob));
+  while(phUrl.size>PH_MAX){const [old,u]=phUrl.entries().next().value;phUrl.delete(old);try{URL.revokeObjectURL(u);}catch(_){}}
+}
+function phLoad(k,url){
+  if(phUrl.has(k)||phFly.has(k))return;
+  // a failed key waits 10 min for the SAME url; a different url (a fresh signature,
+  // e.g. after an expired one from the stored payload) is tried at once
+  const f=phFail.get(k);if(f&&f.url===url&&Date.now()-f.at<PH_RETRY_MS)return;
+  phFly.set(k,(async()=>{
+    try{
+      const c=await phStore();
+      let blob=null;
+      if(c){try{const hit=await c.match(phReq(k));if(hit)blob=await hit.blob();}catch(_){}}
+      if(!blob){
+        if(!url||!/^https:\/\//.test(url))throw new Error('no url');
+        const r=await fetch(url,{referrerPolicy:'no-referrer'});
+        if(!r.ok)throw new Error('photo '+r.status);
+        blob=await r.blob();
+        if(c){try{await c.put(phReq(k),new Response(blob,{headers:{'content-type':blob.type||'image/jpeg'}}));}catch(_){}}
+      }
+      phSet(k,blob);phFail.delete(k);phDirty();
+    }catch(_){phFail.set(k,{at:Date.now(),url});}
+    finally{phFly.delete(k);}
+  })());
+}
+// A photo became available: patch it into the avatars already on #stage that show
+// its initials (batched, 800 ms). No repaint, so no screen animation replays. The
+// <img> is the one avat() writes: <img src="<object URL>" alt="" onerror="this.remove()">.
+function phDirty(){
+  if(phTimer)return;
+  phTimer=setTimeout(()=>{
+    phTimer=null;
+    const st=document.getElementById('stage');if(!st)return;
+    st.querySelectorAll('[data-pk]').forEach(el=>{
+      const u=phUrl.get(el.dataset.pk);if(!u)return;
+      const im=document.createElement('img');
+      im.setAttribute('src',u);im.setAttribute('alt','');im.setAttribute('onerror','this.remove()');
+      el.appendChild(im);el.removeAttribute('data-pk');
+    });
+  },800);
+}
+// After each payload: drop every key the payload no longer carries.
+function phKeys(v,out){
+  if(Array.isArray(v)){v.forEach(x=>phKeys(x,out));return out;}
+  if(v&&typeof v==='object'){if(typeof v.photo_key==='string'&&v.photo_key)out.add(v.photo_key);Object.keys(v).forEach(k=>phKeys(v[k],out));}
+  return out;
+}
+async function phEvict(p){
+  const keep=phKeys(p,new Set());
+  for(const [k,u] of [...phUrl.entries()])if(!keep.has(k)){phUrl.delete(k);try{URL.revokeObjectURL(u);}catch(_){}}
+  for(const k of [...phFail.keys()])if(!keep.has(k))phFail.delete(k);
+  const c=await phStore();if(!c)return;
+  try{for(const rq of await c.keys()){const k=new URL(rq.url).pathname.replace(/^\/tv-photo\//,'');if(!keep.has(k))await c.delete(rq);}}catch(_){}
+}
+// The cached object URL, or '' (initials) while the photo loads.
+function phSrc(p){
+  const k=p&&typeof p.photo_key==='string'&&/^[0-9a-f]{24}$/.test(p.photo_key)?p.photo_key:'';
+  if(!k)return {k:'',u:''};
+  const u=phUrl.get(k);if(u)return {k,u};
+  phLoad(k,p.photo_url);return {k,u:''};
+}
 function avat(p,cqw,ring,kidFallback){
   const anon=!!(p&&(p.anonymous||p.hidden));
   const pr=anon?[NEUTRAL_RING,'#FFFFFF']:avPair(p&&p.belt);
   const rc=anon?NEUTRAL_RING:avRing(pr);
   const st=`width:${cqw}cqw;height:${cqw}cqw;font-size:${(cqw*.38).toFixed(2)}cqw;background:${pr[0]};color:${pr[1]};--ring:${rc}`;
   const minor=isMinor(p,kidFallback);
-  const u=!anon&&!minor&&p&&typeof p.photo_url==='string'&&/^https:\/\//.test(p.photo_url)?p.photo_url:'';
+  const ph=(!anon&&!minor&&p)?phSrc(p):{k:'',u:''};   // never the signed photo_url itself
+  const u=ph.u;
   const bk=!anon&&beltKey(p&&p.belt)==='black'?' bblack':'';
-  return `<div class="av ini${ring?' ring':''}${bk}" style="${st}" aria-hidden="true">${esc(ini(p?tvName(p):''))}${u?`<img src="${esc(u)}" alt="" onerror="this.remove()">`:''}</div>`;
+  return `<div class="av ini${ring?' ring':''}${bk}" style="${st}" aria-hidden="true"${ph.k&&!u?` data-pk="${esc(ph.k)}"`:''}>${esc(ini(p?tvName(p):''))}${u?`<img src="${esc(u)}" alt="" onerror="this.remove()">`:''}</div>`;
 }
 const count=v=>`<span class="cnt" data-to="${r2(v)}">${esc(fmt(v))}</span>`;
 function prizeLabel(n){
@@ -1222,6 +1298,7 @@ async function fetchPayload(){
     const p=await r.json();
     if(!p||typeof p!=='object'||!p.unit)return;
     P=p;lsSet(LS_P,JSON.stringify({t:TOKEN,p}));
+    phEvict(p);                                                   // photo cache: keys no longer shown
     apply();
     if(idx<0)startCycle();
   }catch(_){/* offline: keep the last payload on screen */}

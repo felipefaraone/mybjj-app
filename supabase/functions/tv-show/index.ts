@@ -19,6 +19,9 @@
 // The avatars bucket is PRIVATE (migration 84): every photo_path in the payload
 // (adults only; tv_payload never sends one for a kid) becomes photo_url, signed
 // for an hour, in ONE storage request.
+// Next to each photo_url goes photo_key: the first 24 hex chars of sha256(path),
+// the same on every call for the same photo, so the TV downloads a photo once and
+// caches it by key (the signed URL changes every call). The path is never returned.
 //
 // Deploy with --no-verify-jwt (config.toml: verify_jwt = false).
 // Auto-provided: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. No other secrets.
@@ -53,7 +56,7 @@ async function sha256Hex(s: string): Promise<string> {
 }
 
 // Every object in the payload that carries a photo_path.
-type WithPhoto = { photo_path?: unknown; photo_url?: string | null };
+type WithPhoto = { photo_path?: unknown; photo_url?: string | null; photo_key?: string | null };
 function collectPhotos(v: unknown, out: WithPhoto[]) {
   if (Array.isArray(v)) { for (const x of v) collectPhotos(x, out); return; }
   if (v && typeof v === "object") {
@@ -101,9 +104,12 @@ Deno.serve(async (req) => {
     if (r.error) console.error("[tv-show] sign failed:", r.error.message);
     for (const row of r.data || []) if (row.path && row.signedUrl) signed.set(row.path, row.signedUrl);
   }
+  const keys = new Map<string, string>();
+  for (const p of signed.keys()) keys.set(p, (await sha256Hex(p)).slice(0, 24));
   for (const h of holders) {
     const p = typeof h.photo_path === "string" ? h.photo_path : "";
     h.photo_url = signed.get(p) || null;
+    h.photo_key = h.photo_url ? (keys.get(p) || null) : null;   // stable per photo; never the path
     delete h.photo_path;
   }
 

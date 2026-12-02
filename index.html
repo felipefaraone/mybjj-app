@@ -3117,13 +3117,18 @@ function _cdDeadlineText(e){
   if(!e||e.type!=='challenge_day')return '';
   const _md=_cdmData(e._dbId);
   if((_md&&_md.res&&_md.res.closed_at)||_crClosed(e._dbId))return 'Results are in';     // 199 (r4)
-  const t=dk(TODAY);
-  const sc=e.signupsCloseOn,pc=e.pullsCloseOn;
-  const sDone=!!(sc&&t>sc),pDone=!!(pc&&t>pc);
-  if(sDone&&pDone)return 'Sign ups and pull outs closed';
-  const a=sc?(sDone?'Sign ups closed':'Sign ups close '+_dowDM(sc)):'';
-  const b=pc?(pDone?'Pull outs closed':'Pull outs close '+_dowDM(pc)):'';
-  return [a,b].filter(Boolean).join(' · ');
+  return _evDeadlineLine(e);
+}
+// 200: the card's ONE date line. A close date is open through its own day (Sydney
+// TODAY), as before. Sign ups open -> "Sign up by <day>"; then, while pull outs are
+// open -> "Card final <pull outs close day>"; after both -> "Card is final". A null
+// date skips its stage.
+function _evDeadlineLine(ev,today){
+  const t=today||dk(TODAY);
+  const sc=ev&&ev.signupsCloseOn,pc=ev&&ev.pullsCloseOn;
+  if(sc&&t<=sc)return 'Sign up by '+_dowDM(sc);
+  if(pc&&t<=pc)return 'Card final '+_dowDM(pc);
+  return 'Card is final';
 }
 // Description clamp. Both are pure view state and both
 // re-render, which is what the rest of this tab does on a tap.
@@ -15152,8 +15157,8 @@ function _cdCoachHtml(e){
   if(n.drafts>0)tags.push(_cdTag(n.drafts+(n.drafts===1?' DRAFT NOT SENT':' DRAFTS NOT SENT'),'grey'));
   if(n.pulledOut>0)tags.push(_cdTag(n.pulledOut+' PULLED OUT','red'));
   return '<div class="ev-part"><div class="ev-stats">'
-      +'<div class="ev-stat"><div class="ev-stat-k">Signed up · '+n.signed+'</div><div style="font-size:13px;color:var(--text2)">'+n.without+' without a fight</div></div>'
-      +'<div class="ev-stat"><div class="ev-stat-k">Fights · '+n.live+'</div><div style="font-size:13px;color:var(--text2)">'+n.confirmed+' confirmed · '+n.waiting+' waiting</div></div>'
+      +'<div class="ev-stat"><div class="ev-stat-k">Signed up · '+n.signed+'</div><div style="font-size:13px;color:var(--text2)">'+(n.signed?n.without+' without a fight':'No sign ups yet')+'</div></div>'
+      +'<div class="ev-stat"><div class="ev-stat-k">Fights · '+n.live+'</div><div style="font-size:13px;color:var(--text2)">'+(n.live?n.confirmed+' confirmed · '+n.waiting+' waiting':'None yet')+'</div></div>'
     +'</div>'
     +(tags.length?'<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'')
     +acts+'</div>';
@@ -17004,14 +17009,13 @@ function _evCoverRowHtml(cur){
   const url=c.pending?c.pending.url:((cur&&!c.remove)?_evSigned(cur):null);
   if(cur&&!c.remove&&!c.pending&&!url)_evSignLater([cur]);
   const has=!!(c.pending||(cur&&!c.remove));
-  const thumb=has?'<div style="width:96px;height:54px;border-radius:8px;overflow:hidden;background:var(--input-bg);flex-shrink:0">'+(url?'<img src="'+escAttr(url)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block">':'')+'</div>':'';
+  const thumb=has?'<div style="width:64px;height:36px;border-radius:6px;overflow:hidden;background:var(--input-bg);flex-shrink:0">'+(url?'<img src="'+escAttr(url)+'" alt="" style="width:100%;height:100%;object-fit:cover;display:block">':'')+'</div>':'';
   const btns=c.busy?'<span style="font-size:13px;color:var(--text3)">Preparing…</span>'
     :('<button type="button" class="ev-more" style="font-size:13px" onclick="_evCoverPick()">'+(has?'Change':'Add cover')+'</button>'
       +(has?'<button type="button" class="ev-more" style="font-size:13px;color:var(--red-text)" onclick="_evCoverRemove()">Remove</button>':''));
-  return '<div class="erow" style="align-items:center"><div class="elbl">Cover</div><div style="flex:1;display:flex;justify-content:flex-end;align-items:center;gap:10px">'
+  return '<div class="erow" style="align-items:center"><div style="flex-shrink:0;min-width:80px"><div class="elbl" style="white-space:nowrap">Cover</div><div style="font-size:12px;color:var(--text3);margin-top:2px;white-space:nowrap">Wide image, no kids</div></div><div style="flex:1;min-width:0;display:flex;justify-content:flex-end;align-items:center;gap:8px;white-space:nowrap">'
     +thumb+btns+'<input type="file" id="ev-cover-file" accept="image/*" style="display:none" onchange="_evCoverPicked(this)"/></div></div>';
 }
-function _evCoverNote(){return isStaffOrOwner()?'<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px">Any event can have a cover. Wide images work best. No photos of kids.</div>':'';}
 function _evCoverPick(){const el=document.getElementById('ev-cover-file');if(el)el.click();}
 function _evCoverRemove(){if(!S.evCover)_evCoverReset();const c=S.evCover;if(c.pending&&c.pending.url)URL.revokeObjectURL(c.pending.url);c.pending=null;c.remove=true;render();}
 async function _evCoverPicked(input){
@@ -17019,17 +17023,14 @@ async function _evCoverPicked(input){
   if(!f||!isStaffOrOwner())return;
   if(!/^image\//.test(f.type||'')){showSaveToast2('Pick an image.','error');return;}
   if(!S.evCover)_evCoverReset();
-  const c=S.evCover;c.busy=true;render();
-  let s=null;
-  try{
-    s=await _imgSource(f);
-    const out=await _imgEncode(s,1600,EV_MAX_BYTES);
+  const c=S.evCover;
+  // 200: the cover is framed in the shared cropper (16:9) before it is kept.
+  _crop.sid=null;
+  _cropStart(f,{aspect:'wide',onUse:out=>{
     if(S.evCover!==c)return;   // the form closed meanwhile
     if(c.pending&&c.pending.url)URL.revokeObjectURL(c.pending.url);
     c.pending={...out,url:URL.createObjectURL(out.blob)};c.remove=false;
-  }catch(e){console.warn('[mybjj] cover:',e);showSaveToast2('Couldn\'t read that image.','error');}
-  finally{if(s)s.done();c.busy=false;}
-  render();
+  }});
 }
 function _evSetCoverLocal(dbId,path){const e=EVENTS.find(x=>x&&x._dbId===dbId);if(e)e.coverPath=path||null;}
 // After the event row saved: upload the new cover, point cover_path at it, then
@@ -17287,20 +17288,29 @@ function rEEdit(){
   // Gyms: a row that opens the checklist dialog (rEvGymDlg). The choice lives in
   // S.evGymSel (set when the editor opens), not in the DOM.
   const gymNames=_evGymUnits(S.evGymSel).map(u=>u.name);
-  const gymVal=gymNames.length?escHtml(gymNames.join(', ')):'<span style="color:var(--text3)">Pick gyms</span>';
+  const gymVal='<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(gymNames.length?escHtml(gymNames.join(', ')):'<span style="color:var(--text3)">Pick gyms</span>')+'</span>';
+  // 200: a label with an optional one-line hint under it. Nothing in this form wraps.
+  const _lbl=(t,hint)=>'<div style="flex-shrink:0;min-width:80px"><div class="elbl" style="white-space:nowrap">'+t+'</div>'
+    +(hint?'<div style="font-size:12px;color:var(--text3);margin-top:2px;white-space:nowrap">'+hint+'</div>':'')+'</div>';
   const _dIn='flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none';
   const cdRows='<div class="erow ev-cdrow" id="ev-gyms-row" role="button" tabindex="0" onclick="openEvGyms()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openEvGyms();}" style="cursor:pointer;'+cdShow+'"><div class="elbl">Gyms</div>'
-      +'<div style="flex:1;display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:14px;color:var(--text);min-height:28px;text-align:right">'+gymVal
+      +'<div style="flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:14px;color:var(--text);min-height:28px;text-align:right">'+gymVal
       +'<span style="color:var(--text3);display:inline-flex;flex-shrink:0"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></div></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Sign ups close</div><input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'"'+_evCapAttrs(v.date)+' aria-label="Sign ups close" style="'+_dIn+'"/></div>'
-    +'<div class="erow ev-cdrow" style="'+cdShow+'"><div class="elbl">Pull outs close</div><input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'"'+_evCapAttrs(v.date)+' aria-label="Pull outs close" style="'+_dIn+'"/></div>';
-  const cdNote='<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Members can sign up until Sign ups close. Pull outs after Pull outs close are marked late.</div>';
+    +'<div class="erow ev-cdrow" style="'+cdShow+'">'+_lbl('Sign ups close')+'<input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'"'+_evCapAttrs(v.date)+' aria-label="Sign ups close" style="'+_dIn+'"/></div>'
+    +'<div class="erow ev-cdrow" style="'+cdShow+'">'+_lbl('Pull outs close','Later ones show as late')+'<input id="ev-pclose" type="date" value="'+escAttr(v.pclose)+'"'+_evCapAttrs(v.date)+' aria-label="Pull outs close" style="'+_dIn+'"/></div>';
   // Challenge Day 2C (mock e1): "Tell members", Add only, off by default. Saving
   // then calls challenge_announce once (saveEv). S.evTell holds it across re-renders.
+  // 200: when on, the audience (S.evAud: all | adults | kids) sits inside the same row
+  // group, no divider; _evTellToggle / _evAudPick paint it in place.
   const tellOn=!!S.evTell;
-  const tellRow=isNew?('<div class="erow ev-cdrow" style="align-items:center;'+cdShow+'"><div class="elbl">Tell members</div>'
-      +'<div style="flex:1;display:flex;justify-content:flex-end"><button type="button" id="ev-tell" role="switch" aria-checked="'+(tellOn?'true':'false')+'" aria-label="Tell members" onclick="_evTellToggle()" style="width:44px;height:26px;border-radius:13px;border:none;padding:3px;cursor:pointer;display:flex;align-items:center;justify-content:'+(tellOn?'flex-end':'flex-start')+';background:'+(tellOn?'var(--blue)':'var(--border2)')+';transition:background .15s"><span style="width:20px;height:20px;border-radius:50%;background:#fff;display:block;box-shadow:0 1px 3px rgba(0,0,0,.2)"></span></button></div></div>'):'';
-  const tellNote=isNew?'<div class="ev-cdrow" style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:8px;'+cdShow+'">Sends a notification to every member of these gyms when you save. Parents get it for their kids.</div>':'';
+  const aud=_evAudOf();
+  const audSeg=[['all','Everyone'],['adults','Adults'],['kids','Kids']].map(o=>'<button type="button" class="wseg'+(aud===o[0]?' active':'')+'" data-aud="'+o[0]+'" style="flex:1" aria-pressed="'+(aud===o[0]?'true':'false')+'" onclick="_evAudPick(this.dataset.aud)">'+o[1]+'</button>').join('');
+  const tellRow=isNew?('<div class="erow ev-cdrow" id="ev-tell-row" style="flex-direction:column;align-items:stretch;gap:0;padding-bottom:'+(tellOn?'12px':'13px')+';'+cdShow+'">'
+      +'<div style="display:flex;align-items:center;gap:12px">'+_lbl('Tell members','Notified when you save')
+      +'<div style="flex:1;display:flex;justify-content:flex-end"><button type="button" id="ev-tell" role="switch" aria-checked="'+(tellOn?'true':'false')+'" aria-label="Tell members" onclick="_evTellToggle()" style="width:44px;height:26px;border-radius:13px;border:none;padding:3px;cursor:pointer;display:flex;align-items:center;justify-content:'+(tellOn?'flex-end':'flex-start')+';background:'+(tellOn?'var(--blue)':'var(--border2)')+';transition:background .15s"><span style="width:20px;height:20px;border-radius:50%;background:#fff;display:block;box-shadow:0 1px 3px rgba(0,0,0,.2)"></span></button></div></div>'
+      +'<div id="ev-aud" style="margin-top:12px;'+(tellOn?'':'display:none')+'"><div style="display:flex;gap:8px" role="group" aria-label="Who is told">'+audSeg+'</div>'
+      +'<div id="ev-aud-hint" style="font-size:12px;color:var(--text3);margin-top:6px;white-space:nowrap">'+_EV_AUD_HINT[aud]+'</div></div>'
+      +'</div>'):'';
   // Batch events-form-polish — Date is now a native calendar picker
   // (type=date), prefilled from the ISO column (events.date, NOT NULL).
   // Description textarea overrides .einput's text-align:right (a rule
@@ -17316,11 +17326,10 @@ function rEEdit(){
     +'<div class="erow"><div class="elbl">Title</div><input class="einput" id="ev-title" value="'+escHtml(v.title)+'" placeholder="Event name"/></div>'
     +'<div class="erow"><div class="elbl">Date</div><input id="ev-date" type="date" value="'+dateVal+'" oninput="_evDateSync()" onchange="_evDateSync()" aria-label="Event date" style="flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none"/></div>'
     +typeRow+cdRows+tellRow
-    +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
-    +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="https://... (optional)"/></div>'
+    +'<div class="erow" style="align-items:flex-start"><div class="elbl" style="padding-top:12px">Description</div><textarea class="einput" id="ev-desc" placeholder="Optional" dir="ltr" style="min-height:72px;resize:vertical;padding-top:10px;line-height:1.4;text-align:left;direction:ltr">'+escHtml(v.desc)+'</textarea></div>'
+    +'<div class="erow"><div class="elbl">Link</div><input class="einput" id="ev-link" value="'+escAttr(v.link)+'" placeholder="Optional"/></div>'
     +_evCoverRowHtml(isNew?null:(e.coverPath||null))   // Events lot 1 (b2), staff only
     +'</div>'
-    +cdNote+tellNote+_evCoverNote()
     +'</div><div class="cpg-foot">'
     +(!isNew?'<button class="bdel" onclick="delEv(\''+e.id+'\')">Delete</button>':'')
     +'<button class="bsm" onclick="closeEEdit()">Cancel</button><button class="bblue" onclick="saveEv()">Save</button></div></div></div>';
@@ -20010,7 +20019,7 @@ function _markDeliberateSignOut(){
   try{clearTimeout(_deliberateSignOutTimer);}catch(_){}
   try{_deliberateSignOutTimer=setTimeout(function(){_deliberateSignOut=false;},10000);}catch(_){}
 }
-function logout(){_markDeliberateSignOut();S.loggedIn=false;S.me=null;S.panelOpen=false;S.sub=null;S.inboxOpen=false;S.profile=null;MY_STUDENT=null;MY_KIDS=[];GUARDIANSHIPS=[];S.authState='unauthenticated';S.authEmail=_rememberedEmail();S.authMsg='';S.classAdd=null;/* drop the persisted tab state so the NEXT login starts on Classes; an in-session reload still restores it */_resetTabs();if(sb)sb.auth.signOut();render();}
+function logout(){_markDeliberateSignOut();try{localStorage.removeItem(SIGNED_LS);}catch(_){}Object.keys(SIGNED).forEach(function(p){delete SIGNED[p];});S.loggedIn=false;S.me=null;S.panelOpen=false;S.sub=null;S.inboxOpen=false;S.profile=null;MY_STUDENT=null;MY_KIDS=[];GUARDIANSHIPS=[];S.authState='unauthenticated';S.authEmail=_rememberedEmail();S.authMsg='';S.classAdd=null;/* drop the persisted tab state so the NEXT login starts on Classes; an in-session reload still restores it */_resetTabs();if(sb)sb.auth.signOut();render();}
 
 function friendlyAuthError(err){
   if(!err) return 'Something went wrong. Please try again or contact your academy admin.';
@@ -21811,8 +21820,31 @@ async function sendMagicLink(email, opts){
 // them (path -> {url, exp}); resolveSignedUrls batches the exchange so the
 // roster's 117 avatars cost ONE request, never one-per-avatar. photoSrc stays
 // synchronous (it's called from render()) and reads the cache only.
-const SIGNED = {};          // path -> { url, exp }   (exp = epoch ms)
-const SIGNED_TTL = 3600;    // seconds — 1 hour
+// Egress: the browser only gets a cache hit when the SAME signed URL comes back, so
+// SIGNED is also kept in localStorage (mybjj_signed_av_v1) and reused across app
+// opens until 5 min before it expires (as EVSIGNED). Cleared by logout().
+const SIGNED_LS = 'mybjj_signed_av_v1';
+const SIGNED_TTL = 21600;   // seconds — 6 h, as EV_SIGNED_TTL; refreshed 5 min before expiry
+const SIGNED_EARLY = 300000;
+const SIGNED = (function(){ // path -> { url, exp }   (exp = epoch ms)
+  const out = {};
+  try{
+    const raw = JSON.parse(localStorage.getItem(SIGNED_LS) || 'null');
+    const lim = Date.now() + SIGNED_EARLY;
+    if(raw && typeof raw === 'object') Object.keys(raw).forEach(function(p){
+      const v = raw[p];
+      if(v && typeof v.url === 'string' && typeof v.exp === 'number' && v.exp > lim) out[p] = { url: v.url, exp: v.exp };
+    });
+  }catch(_){}
+  return out;
+})();
+function _saveSignedAv(){
+  try{
+    const lim = Date.now() + SIGNED_EARLY, keep = {};
+    Object.keys(SIGNED).forEach(function(p){ const v = SIGNED[p]; if(v && v.exp > lim) keep[p] = v; });
+    localStorage.setItem(SIGNED_LS, JSON.stringify(keep));
+  }catch(_){}
+}
 
 // Resolve many paths in ONE request. The roster renders 117 avatars; we must
 // never issue one request per avatar.
@@ -21821,7 +21853,7 @@ async function resolveSignedUrls(paths){
   const now = Date.now();
   const need = (paths||[])
     .filter(Boolean)
-    .filter(p => !SIGNED[p] || SIGNED[p].exp < now + 60000)   // refresh 1min before expiry
+    .filter(p => !SIGNED[p] || SIGNED[p].exp < now + SIGNED_EARLY)   // refresh 5 min before expiry (as EVSIGNED)
     .filter((p,i,a) => a.indexOf(p) === i);                    // dedupe
   if(!need.length) return;
   try{
@@ -21832,6 +21864,7 @@ async function resolveSignedUrls(paths){
           SIGNED[row.path] = { url: row.signedUrl, exp: now + SIGNED_TTL*1000 };
         }
       });
+      _saveSignedAv();                   // reused by the next app open
     }
   }catch(e){ console.warn('[mybjj] signed urls:', e); }
 }
@@ -22051,7 +22084,10 @@ async function _drainSign(){
 function photoSrc(path){
   if(!path) return '';
   const hit = SIGNED[path];
-  if(hit && hit.exp > Date.now()) return hit.url;
+  if(hit && hit.exp > Date.now()){
+    if(hit.exp < Date.now() + SIGNED_EARLY) _scheduleSign(path);   // near expiry → refresh early, keep showing this one
+    return hit.url;
+  }
   _scheduleSign(path);                   // missing/expired → heal in the background
   return '';                             // empty -> caller falls back to initials
 }
@@ -22079,9 +22115,14 @@ function _avStuDisc(s,size){
 // out past it, and until this existed the absolute 0.3 floor sat far above the
 // fit of any phone photo, so one pinch trapped the user above their own
 // starting framing with no way back.
-let _crop={img:null,scale:1,fit:1,x:0,y:0,panning:false,lastX:0,lastY:0,sid:null};
+let _crop={img:null,scale:1,fit:1,x:0,y:0,panning:false,lastX:0,lastY:0,sid:null,aspect:'sq',onUse:null};
 let _pinch=null;
 const _CROP_SIZE=320;
+// 200: one cropper, two frames. aspect 'sq' (default: the avatar, round, 320x320,
+// exactly as before) or 'wide' (event cover, 16:9, 320x180). _crop.onUse is the
+// wide frame's "Use" handler; the square frame keeps uploadCroppedPhoto.
+function _cropW(){return _CROP_SIZE;}
+function _cropH(){return _crop.aspect==='wide'?Math.round(_CROP_SIZE*9/16):_CROP_SIZE;}
 function canUploadPhotoFor(s){
   if(isOwner()||isProfessor()||isCoach())return true;
   if(isGuardianOfStu(s))return true;
@@ -23209,7 +23250,8 @@ function rPhotoMenu(){
     +'</div>'
   +'</div>';
 }
-function _cropStart(file){
+function _cropStart(file,opts){
+  opts=opts||{};
   if(!file.type||file.type.indexOf('image/')!==0){showSaveToast2('Please choose an image file.','error');return;}
   if(file.size>10*1024*1024){showSaveToast2('Image too large (max 10MB).','error');return;}
   const reader=new FileReader();
@@ -23222,15 +23264,18 @@ function _cropStart(file){
     const _openCrop=()=>{
       if(opened)return;opened=true;
       _crop.img=im;
+      _crop.aspect=opts.aspect==='wide'?'wide':'sq';
+      _crop.onUse=_crop.aspect==='wide'?(opts.onUse||null):null;
       const w=im.naturalWidth,h=im.naturalHeight;
       const minDim=Math.min(w,h);
       // Computed ONCE, here. Every other consumer (the clamp, the slider bounds)
       // reads _crop.fit rather than recomputing _CROP_SIZE/minDim.
-      _crop.fit=_CROP_SIZE/minDim;
+      // 200: the wide frame fills 320x180 the same way (cover, centred).
+      _crop.fit=_crop.aspect==='wide'?Math.max(_cropW()/w,_cropH()/h):_CROP_SIZE/minDim;
       _crop.scale=_crop.fit;
-      _crop.x=(_CROP_SIZE-w*_crop.scale)/2;
-      _crop.y=(_CROP_SIZE-h*_crop.scale)/2;
-      _cropPendingCheck(_crop.sid);   // sets S.cropPendingPrev now, refines it after a query
+      _crop.x=(_cropW()-w*_crop.scale)/2;
+      _crop.y=(_cropH()-h*_crop.scale)/2;
+      if(_crop.aspect==='sq')_cropPendingCheck(_crop.sid);   // sets S.cropPendingPrev now, refines it after a query
       S.cropOpen=true;render();
       _cropFirstPaint(im);
     };
@@ -23280,7 +23325,7 @@ function _cropDraw(){
   const cv=document.getElementById('crop-canvas');
   if(!cv||!_crop.img)return;
   const ctx=cv.getContext('2d');
-  ctx.fillStyle='#000';ctx.fillRect(0,0,_CROP_SIZE,_CROP_SIZE);
+  ctx.fillStyle='#000';ctx.fillRect(0,0,_cropW(),_cropH());
   ctx.drawImage(_crop.img,_crop.x,_crop.y,_crop.img.naturalWidth*_crop.scale,_crop.img.naturalHeight*_crop.scale);
 }
 function _cropPoint(ev){if(ev.touches&&ev.touches[0])return{x:ev.touches[0].clientX,y:ev.touches[0].clientY};return{x:ev.clientX,y:ev.clientY};}
@@ -23295,7 +23340,7 @@ function _cropApplyZoom(newScale){
   const lo=(fit>0)?fit:0.3, hi=(fit>0)?fit*4:5;
   newScale=Math.max(lo,Math.min(hi,newScale));
   if(newScale===_crop.scale)return;
-  const cx=_CROP_SIZE/2,cy=_CROP_SIZE/2;
+  const cx=_cropW()/2,cy=_cropH()/2;
   _crop.x=cx-(cx-_crop.x)*(newScale/_crop.scale);
   _crop.y=cy-(cy-_crop.y)*(newScale/_crop.scale);
   _crop.scale=newScale;
@@ -23327,7 +23372,7 @@ function _cropPanMove(ev){
 }
 function _cropPanEnd(){_crop.panning=false;_pinch=null;}
 function _cropZoom(ev){ev.preventDefault();_cropApplyZoom(_crop.scale*(ev.deltaY>0?0.9:1.1));_cropDraw();}
-function closeCrop(){S.cropOpen=false;_crop.img=null;_crop.sid=null;render();}
+function closeCrop(){S.cropOpen=false;_crop.img=null;_crop.sid=null;_crop.aspect='sq';_crop.onUse=null;render();}
 // The subject a photo upload is for, exactly as uploadCroppedPhoto picks it:
 // self → the caller's staff row, else their students row, else the login itself;
 // otherwise the student whose profile it is.
@@ -23373,27 +23418,54 @@ function rCropModal(){
   // hardcoded step that would be coarse at 0.1 and absurd at 0.8.
   const _zStep=(_zMax-_zMin)/200;
   const _zVal=Math.max(_zMin,Math.min(_zMax,_crop.scale));
+  // 200: the wide (event cover) frame: same sheet, slider and gestures; a 16:9
+  // canvas, its own title, hint and buttons, none of the photo approval lines.
+  const wide=_crop.aspect==='wide';
+  const _cW=_cropW(),_cH=_cropH();
+  const canvasHtml=wide
+    ?`<canvas id="crop-canvas" width="${_cW}" height="${_cH}" style="border-radius:8px;background:#000;cursor:move;touch-action:none;width:min(${_cW}px,calc(100vw - 80px));height:auto;aspect-ratio:16/9" onmousedown="_cropPanStart(event)" onmousemove="_cropPanMove(event)" onmouseup="_cropPanEnd()" onmouseleave="_cropPanEnd()" ontouchstart="_cropPanStart(event)" ontouchmove="_cropPanMove(event)" ontouchend="_cropPanEnd()" ontouchcancel="_cropPanEnd()" onwheel="_cropZoom(event)"></canvas>`
+    :`<canvas id="crop-canvas" width="${_CROP_SIZE}" height="${_CROP_SIZE}" style="border-radius:50%;background:#000;cursor:move;touch-action:none;width:min(${_CROP_SIZE}px,calc(100vw - 80px));height:min(${_CROP_SIZE}px,calc(100vw - 80px));aspect-ratio:1/1" onmousedown="_cropPanStart(event)" onmousemove="_cropPanMove(event)" onmouseup="_cropPanEnd()" onmouseleave="_cropPanEnd()" ontouchstart="_cropPanStart(event)" ontouchmove="_cropPanMove(event)" ontouchend="_cropPanEnd()" ontouchcancel="_cropPanEnd()" onwheel="_cropZoom(event)"></canvas>`;
   return `<div class="cov cov-sq" onclick="closeCrop()\" style="align-items:center;justify-content:center;z-index:9999;padding:16px"><div class="csheet" onclick="event.stopPropagation()" style="position:relative;border-radius:16px;max-width:380px;width:100%;margin:0 auto;padding:22px;max-height:calc(100vh - 32px);overflow-y:auto;-webkit-overflow-scrolling:touch">
 <button onclick="closeCrop()" aria-label="Close" style="position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;background:var(--input-bg);border:1px solid var(--border);color:var(--text2);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;z-index:1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-<div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:.5px;color:var(--text);margin-bottom:4px;padding-right:40px">Crop photo</div>
-<div style="font-size:12px;color:var(--text2);margin-bottom:14px;padding-right:40px">Drag to position.</div>
+<div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:.5px;color:var(--text);margin-bottom:4px;padding-right:40px">${wide?'Adjust cover':'Crop photo'}</div>
+<div style="font-size:12px;color:var(--text2);margin-bottom:14px;padding-right:40px">${wide?'Drag to move, pinch or slide to zoom.':'Drag to position.'}</div>
 <div style="display:flex;justify-content:center;margin-bottom:14px">
-<canvas id="crop-canvas" width="${_CROP_SIZE}" height="${_CROP_SIZE}" style="border-radius:50%;background:#000;cursor:move;touch-action:none;width:min(${_CROP_SIZE}px,calc(100vw - 80px));height:min(${_CROP_SIZE}px,calc(100vw - 80px));aspect-ratio:1/1" onmousedown="_cropPanStart(event)" onmousemove="_cropPanMove(event)" onmouseup="_cropPanEnd()" onmouseleave="_cropPanEnd()" ontouchstart="_cropPanStart(event)" ontouchmove="_cropPanMove(event)" ontouchend="_cropPanEnd()" ontouchcancel="_cropPanEnd()" onwheel="_cropZoom(event)"></canvas>
+${canvasHtml}
 </div>
 <div style="display:flex;align-items:center;gap:12px;min-height:44px;margin-bottom:10px;padding:0 2px;color:var(--text2)">
 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="7"/></svg>
 <input id="crop-zoom" class="crop-zoom" type="range" aria-label="Zoom" min="${_zMin}" max="${_zMax}" step="${_zStep}" value="${_zVal}" oninput="_cropSlide(this.value)"/>
 <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="10"/></svg>
 </div>
-<div style="font-size:12px;color:var(--text3);line-height:1.45;text-align:center;margin-bottom:12px">Can people at the gym recognise you from this? It gets checked before it goes live.</div>
-<div id="crop-pending" style="font-size:12px;color:var(--text3);line-height:1.45;text-align:center;margin-bottom:12px${S.cropPendingPrev?'':';display:none'}">You already sent a photo that's waiting for approval. This one will replace it.</div>
+${wide?'':`<div style="font-size:12px;color:var(--text3);line-height:1.45;text-align:center;margin-bottom:12px">Can people at the gym recognise you from this? It gets checked before it goes live.</div>
+<div id="crop-pending" style="font-size:12px;color:var(--text3);line-height:1.45;text-align:center;margin-bottom:12px${S.cropPendingPrev?'':';display:none'}">You already sent a photo that's waiting for approval. This one will replace it.</div>`}
 <div style="display:flex;gap:10px">
 <button class="bout" style="flex:1;min-height:44px" onclick="closeCrop()">Cancel</button>
-<button class="bmain" style="flex:1;min-height:44px" onclick="uploadCroppedPhoto()">Upload</button>
+${wide?'<button class="bmain" style="flex:1;min-height:44px" onclick="_cropUseWide()">Use cover</button>':'<button class="bmain" style="flex:1;min-height:44px" onclick="uploadCroppedPhoto()">Upload</button>'}
 </div>
 </div></div>`;
 }
 
+// 200: the wide frame's output: the framed area at 1600x900, JPEG 0.85, re-encoded
+// at 0.75 when over 950 KB (event-photos refuses over 1 MB). Hands the blob to
+// _crop.onUse and closes.
+async function _cropUseWide(){
+  if(_crop.aspect!=='wide'||!_crop.img)return;
+  const OW=1600,OH=900;
+  const out=document.createElement('canvas');out.width=OW;out.height=OH;
+  const ctx=out.getContext('2d');
+  const sx=-_crop.x/_crop.scale,sy=-_crop.y/_crop.scale,sw=_cropW()/_crop.scale,sh=_cropH()/_crop.scale;
+  try{ if(_crop.img&&_crop.img.decode) await _crop.img.decode(); }catch(_){}   // same decode guard as uploadCroppedPhoto
+  ctx.fillStyle='#000';ctx.fillRect(0,0,OW,OH);
+  ctx.drawImage(_crop.img,sx,sy,sw,sh,0,0,OW,OH);
+  let blob=await new Promise(res=>out.toBlob(res,'image/jpeg',0.85));
+  if(blob&&blob.size>950*1024)blob=await new Promise(res=>out.toBlob(res,'image/jpeg',0.75));
+  const use=_crop.onUse;
+  S.cropOpen=false;_crop.img=null;_crop.sid=null;_crop.aspect='sq';_crop.onUse=null;
+  if(!blob||blob.size>EV_MAX_BYTES){showSaveToast2('That image is too large. Try another one.','error');render();return;}
+  if(typeof use==='function')use({blob,type:'image/jpeg',ext:'jpg',w:OW,h:OH});
+  render();
+}
 async function uploadCroppedPhoto(){
   const cli=initSupabase();
   if(!cli){showSaveToast2('Connection issue','error');return;}
@@ -30496,9 +30568,9 @@ async function toggleEv(id,intent){
 }
 // S.evGymSel: the editor's Gyms (unit _dbIds). New event: every active unit;
 // editing: the event's own unitDbIds (active units only, the ones the dialog lists).
-function openAddEv(){_evCoverReset();S.addEv=true;S.editEv=null;S.evTell=false;S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
+function openAddEv(){_evCoverReset();S.addEv=true;S.editEv=null;S.evTell=false;S.evAud='all';S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
 function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;_evCoverReset();S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
-function closeEEdit(){_evCoverReset();S.editEv=null;S.addEv=false;S.evTell=false;S.evGymSel=null;S.evGymDlg=null;render();}
+function closeEEdit(){_evCoverReset();S.editEv=null;S.addEv=false;S.evTell=false;S.evAud='all';S.evGymSel=null;S.evGymDlg=null;render();}
 // The deadline pickers stop at the event day and mark it with a dot (mock p2).
 function _evCapAttrs(d){return d?' max="'+escAttr(d)+'" data-fx-mark="'+escAttr(d)+'" data-fx-hint="'+escAttr('On or before the event, '+_dowDM(d)+'.')+'"':'';}
 function _evDateSync(){
@@ -30551,6 +30623,17 @@ function _evTellToggle(){
   b.setAttribute('aria-checked',S.evTell?'true':'false');
   b.style.background=S.evTell?'var(--blue)':'var(--border2)';
   b.style.justifyContent=S.evTell?'flex-end':'flex-start';
+  const g=document.getElementById('ev-aud');if(g)g.style.display=S.evTell?'':'none';
+  const row=document.getElementById('ev-tell-row');if(row)row.style.paddingBottom=S.evTell?'12px':'13px';
+}
+// 200: Tell members audience. S.evAud is 'all' | 'adults' | 'kids' (challenge_announce's
+// p_audience); anything else reads as 'all'. Painted in place like the switch.
+const _EV_AUD_HINT={all:'Adults, and parents for kids.',adults:'Adult members only.',kids:'Their parents get it.'};
+function _evAudOf(){return (S.evAud==='adults'||S.evAud==='kids')?S.evAud:'all';}
+function _evAudPick(v){
+  S.evAud=(v==='adults'||v==='kids')?v:'all';
+  document.querySelectorAll('#ev-aud .wseg').forEach(el=>{const on=el.dataset.aud===S.evAud;el.classList.toggle('active',on);el.setAttribute('aria-pressed',on?'true':'false');});
+  const h=document.getElementById('ev-aud-hint');if(h)h.textContent=_EV_AUD_HINT[S.evAud];
 }
 function _evTypeChanged(v){
   const show=v==='challenge_day';
@@ -30641,9 +30724,10 @@ async function saveEv(){
     // Challenge Day 2C: "Tell members" -> challenge_announce, once, after the save.
     // Its failure never undoes the save: the event stays and the error is a toast.
     if(isCD&&S.evTell&&r.data.id){
+      const aud=_evAudOf();   // read before closeEEdit resets it
       closeEEdit();
       let a;
-      try{a=await cli.rpc('challenge_announce',{p_event:r.data.id});}catch(err){a={error:err};}
+      try{a=await cli.rpc('challenge_announce',{p_event:r.data.id,p_audience:aud});}catch(err){a={error:err};}
       if(!a||a.error){
         console.warn('[mybjj] challenge_announce:',a&&a.error);
         showSaveToast2('Event saved, but members weren\'t told: '+friendlyMutationError(a&&a.error),'error',6000);
