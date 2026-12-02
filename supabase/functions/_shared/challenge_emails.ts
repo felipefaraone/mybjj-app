@@ -37,11 +37,14 @@ export function beltLabel(belt: string | null): string | null {
   return b.split("/").map((x) => x.trim()).filter(Boolean).join(" and ") + " belt";
 }
 
-// Unsubscribe: the unsubscribe Edge Function takes monthly_recap | mia | trial | all,
-// so this email's link is signed for 'all' (197 header). A 'challenge' opt-out row
-// cannot exist; email_recipients_for_student(…,'challenge') honours 'all'.
+// Unsubscribe: signed for 'challenge' (202: email_optouts.kind accepts it and
+// email-unsubscribe takes it), so it stops Challenge Day emails only.
+// challenge_email_candidates reads email_recipients_for_student(…,'challenge'), which
+// drops an address opted out of 'challenge' or 'all'. The page still offers "Stop all
+// emails" through sig_all.
+export const CHALLENGE_UNSUB_PROMPT = "Don't want Challenge Day emails?";
 export function challengeUnsubUrl(secret: string | undefined | null, email: string): Promise<string | null> {
-  return unsubLink(secret, email, "all");
+  return unsubLink(secret, email, "challenge");
 }
 
 const firstWord = (s: string | null) => String(s || "").trim().split(/\s+/)[0] || "";
@@ -72,10 +75,10 @@ export function renderChallengeEmail(c: ChallengeCand, unsubscribeUrl: string | 
   const html = renderLayout({
     subject: CHALLENGE_SUBJECT,
     blocks,
-    footer: { academy: c.unit_name || null, why, unsubscribeUrl },
+    footer: { academy: c.unit_name || null, why, unsubscribeUrl, unsubscribePrompt: CHALLENGE_UNSUB_PROMPT },
   });
   const text = [greeting, "", matched, "", action, "", `Open myBJJ: ${APP_URL}`, "", why,
-    ...(unsubscribeUrl ? [`Don't want these emails? Unsubscribe: ${unsubscribeUrl}`] : [])].join("\n");
+    ...(unsubscribeUrl ? [`${CHALLENGE_UNSUB_PROMPT} Unsubscribe: ${unsubscribeUrl}`] : [])].join("\n");
   return { subject: CHALLENGE_SUBJECT, html, text };
 }
 

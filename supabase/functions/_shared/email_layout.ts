@@ -50,6 +50,9 @@ export interface LayoutFooter {
   phone?: string | null;
   why: string;                  // "You're getting this because …"
   unsubscribeUrl?: string | null;
+  // 202: the text before an "Unsubscribe" link ("Don't want Challenge Day emails?").
+  // Unset: the default "Unsubscribe from these emails" link, as every other kind.
+  unsubscribePrompt?: string | null;
 }
 
 export interface LayoutEmail {
@@ -139,7 +142,9 @@ export function renderLayout(e: LayoutEmail): string {
     footerLines.length ? fp(footerLines.join("<br>")) : "",
     fp(escHtml(REPLY_LINE)),
     fp(escHtml(f.why) + (f.unsubscribeUrl
-      ? `<br><a href="${escHtml(f.unsubscribeUrl)}" style="color:${MUTED};text-decoration:underline">Unsubscribe from these emails</a>` : ""), ";margin:0"),
+      ? (f.unsubscribePrompt
+        ? `<br>${escHtml(f.unsubscribePrompt)} <a href="${escHtml(f.unsubscribeUrl)}" style="color:${MUTED};text-decoration:underline">Unsubscribe</a>`
+        : `<br><a href="${escHtml(f.unsubscribeUrl)}" style="color:${MUTED};text-decoration:underline">Unsubscribe from these emails</a>`) : ""), ";margin:0"),
   ].filter(Boolean).join("\n");
 
   return `<!DOCTYPE html>

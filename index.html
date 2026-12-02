@@ -16214,8 +16214,9 @@ function _cdmMineSide(evId,f){
   if(on&&f.a_name===on)return {side:'b',label:_cdmLabel(p)};
   return null;
 }
-function _cdmCardSide(name,gym,belt,right,isMe,label){
-  const nm='<div style="font-size:14px;color:'+(isMe?'var(--blue)':'var(--text)')+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(isMe?escHtml(label):_nameLink(null,name||''))+'</div>'
+// 202: sid = challenge_fight_card's a_student_id / b_student_id (adult members only).
+function _cdmCardSide(name,gym,belt,right,isMe,label,sid,prog){
+  const nm='<div style="font-size:14px;color:'+(isMe?'var(--blue)':'var(--text)')+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(isMe?escHtml(label):_nameLink({student_id:sid,prog},name||''))+'</div>'
     +'<div style="font-size:11px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(gym||'')+'</div>';
   const a=av(_cdIni(name),belt||'',32);
   return '<div style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;'+(right?'justify-content:flex-end;text-align:right':'')+'">'
@@ -16224,26 +16225,26 @@ function _cdmCardSide(name,gym,belt,right,isMe,label){
 function _cdmCardRow(evId,f,i){
   const mine=_cdmMineSide(evId,f);
   const row='<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;'+(i?'border-top:1px solid var(--border);':'')+(f.is_mine?'background:var(--input-bg)':'')+'">'
-    +_cdmCardSide(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a',mine&&mine.label)
+    +_cdmCardSide(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a',mine&&mine.label,f.a_student_id,f.prog)
     +'<div style="width:44px;flex-shrink:0;text-align:center"><div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:14px;color:var(--text)">'+escHtml(_cdmTime(f.start_time))+'</div><div style="font-family:\'Bebas Neue\',sans-serif;font-size:13px;color:var(--text3)">VS</div></div>'
-    +_cdmCardSide(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b',mine&&mine.label)
+    +_cdmCardSide(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b',mine&&mine.label,f.b_student_id,f.prog)
   +'</div>';
   const co=f.billing==='co_main'?'<div style="padding:0 14px 10px;margin-top:-6px;display:flex;justify-content:center;'+(f.is_mine?'background:var(--input-bg)':'')+'">'+_cdTag('CO-MAIN','blue')+'</div>':'';
   return row+co;
 }
 function _cdmMainCard(evId,f){
   const mine=_cdmMineSide(evId,f);
-  const side=(name,gym,belt,right,isMe)=>'<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:'+(right?'flex-end':'flex-start')+';text-align:'+(right?'right':'left')+'">'
+  const side=(name,gym,belt,right,isMe,sid)=>'<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:'+(right?'flex-end':'flex-start')+';text-align:'+(right?'right':'left')+'">'
     +av(_cdIni(name),belt||'',56)
-    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:17px;color:'+(isMe?'var(--blue)':'var(--text)')+';margin-top:6px;line-height:1.2">'+(isMe?escHtml(mine.label):_nameLink(null,name||''))+'</div>'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:17px;color:'+(isMe?'var(--blue)':'var(--text)')+';margin-top:6px;line-height:1.2">'+(isMe?escHtml(mine.label):_nameLink({student_id:sid,prog:f.prog},name||''))+'</div>'
     +'<div style="font-size:12px;color:var(--text2)">'+escHtml(gym||'')+'</div></div>';
   const beltCell=(b,d,right)=>b?'<div style="display:flex;justify-content:'+(right?'flex-end':'flex-start')+'">'+_cdBelt(b,d,f.prog,true)+'</div>':'<span style="color:var(--text3)">—</span>';
   return '<div class="card" style="margin-bottom:12px'+(f.is_mine?';background:var(--input-bg)':'')+'">'
     +'<div class="ev-stat-k" style="color:var(--blue)">'+escHtml('Main event'+(f.start_time?' · '+_cdmTime(f.start_time):''))+'</div>'
     +'<div style="display:flex;align-items:flex-start;gap:10px;margin:10px 0">'
-      +side(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a')
+      +side(f.a_name,f.a_gym,f.a_belt,false,mine&&mine.side==='a',f.a_student_id)
       +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;color:var(--text3);padding-top:16px">VS</div>'
-      +side(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b')
+      +side(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b',f.b_student_id)
     +'</div>'
     +_cdmCardResult(evId,f).replace('padding:0 14px 12px;margin-top:-4px;','padding:0 0 10px;')   // lot 3
     +'<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border)">'
@@ -16573,9 +16574,9 @@ async function openFightShare(evId,sid){
     const kid=p.prog==='kids'||(s&&s.prog==='kids');
     const fo=p.fight.opponent||{};
     const myName=kid?_crShort(s&&s.name||_cdmName(p)):String(s&&s.name||_cdmName(p));
-    const units=((e&&e.unitDbIds)||[]).map(u=>{const x=UNITS.find(y=>y&&y._dbId===u);return x&&x.name;}).filter(Boolean);
+    const gyms=_evGymsLabel(e);
     const d={
-      brand:('MYBJJ'+(units[0]?' · '+units[0]:'')).toUpperCase(),
+      brand:('MYBJJ'+(gyms?' · '+gyms:'')).toUpperCase(),
       date:(e&&e._dateIso?_dowDM(e._dateIso):'').toUpperCase(),
       word:o.outcome==='win'?'WIN':o.outcome==='loss'?'LOSS':'DRAW',
       how:(o.outcome==='draw'?(o.r.detail||''):('BY '+String(o.r.method||'')+(o.r.detail?' · '+o.r.detail:''))).toUpperCase(),
@@ -16611,8 +16612,10 @@ function _fightShareDraw(ctx,d,logo,belts){
   ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;
   const dw=d.date?_lbShareSpaced(ctx,d.date,R,hy,3,'right'):0;
   let us=28;ctx.font='700 '+us+'px '+BC;
-  while(us>18&&[...d.brand].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0)>CW-LG-20-dw-24){us-=1;ctx.font='700 '+us+'px '+BC;}
-  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,d.brand,X+LG+20,hy,5,'left');
+  const _bw=t=>[...t].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0),_bmax=CW-LG-20-dw-24;
+  while(us>18&&_bw(d.brand)>_bmax){us-=1;ctx.font='700 '+us+'px '+BC;}
+  const _brand=_bw(d.brand)>_bmax?'MYBJJ':d.brand;   // 202: never past the line; the gyms drop first
+  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,_brand,X+LG+20,hy,5,'left');
   // CHALLENGE DAY / WIN / BY SUBMISSION · REAR NAKED CHOKE
   ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;_lbShareSpaced(ctx,'CHALLENGE DAY',X,226,8,'left');
   ctx.font='220px '+BN;ctx.fillStyle=P.text;ctx.textAlign='left';ctx.fillText(d.word,X-4,412);
@@ -16673,7 +16676,7 @@ function _crWallRows(curUnitDb,cutoff){
 }
 function _crWallCard(item){
   const r=item.r;
-  const host=(UNITS.find(u=>u&&u._dbId===(r.unit_ids||[])[0])||{}).name||(r.unit_names||[])[0]||'';
+  const host=_evGymsLabel(r);
   const sub=[r.event_date?_evLongDate(String(r.event_date).slice(0,10)):'',host].filter(Boolean).join(' · ');
   const rows=r.fights.map((f,i)=>{
     const draw=f.method==='draw';
@@ -16731,10 +16734,12 @@ function _frRow(x,i,kind,canEdit){
     ?[_CR_METHOD[x.method]||'',x.detail||'',x.event_title||'Challenge Day'].filter(Boolean).join(' · ')
     :[x.method==='other'?'':(_CR_METHOD[x.method]||''),x.opponent?(x.competition||''):''].filter(Boolean).join(' · ');
   const vs=x.opponent?'vs '+x.opponent:(kind==='challenge'?'':x.competition||'');   // no opponent: the competition is the line
+  // 202: a Challenge Day opponent who is an adult member carries opponent_student_id
+  const vsHtml=(kind==='challenge'&&x.opponent)?'vs '+_nameLink({student_id:x.opponent_student_id||null,prog:'adult'},x.opponent):_nameLink(null,vs);
   const tap=(kind==='other'&&canEdit)?' role="button" style="cursor:pointer" data-id="'+escAttr(x.id)+'" onclick="frRemoveAsk(this.dataset.id)"':'';
   return '<div'+tap+'><div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;'+(i?'border-top:1px solid var(--border)':'')+'">'
     +'<div style="width:34px;flex-shrink:0;padding-top:1px">'+_crTag(x.result)+'</div>'
-    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+_nameLink(null,vs)+'</div>'
+    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+vsHtml+'</div>'
     +'<div style="font-size:12px;color:var(--text2)">'+escHtml(how)+'</div></div>'
     +'<div style="font-size:12px;color:var(--text3);flex-shrink:0">'+escHtml(_frDate(x.date))+'</div></div></div>';
 }
@@ -16839,8 +16844,7 @@ function _cardShareData(evDbId,rows){
   if(!e||!rows||!rows.length)return null;
   const today=dk(TODAY),pc=e.pullsCloseOn||null;
   const open=!!pc&&today<=pc;
-  const hostU=UNITS.find(u=>u&&u._dbId===(e.unitDbIds||[])[0]);
-  const host=(hostU&&hostU.name)||'';
+  const host=_evGymsLabel(e);
   const times=rows.map(f=>f.start_time?String(f.start_time).slice(0,5):'').filter(Boolean).sort();
   const belt=(b,p)=>b?beltDef(b,p==='kids'?'kids':'adult').label:'';
   const sub=(g,b,p)=>[g||'',belt(b,p)].filter(Boolean).join(' · ').toUpperCase();
@@ -16880,8 +16884,10 @@ function _cardShareDraw(ctx,d,logo,belts){
   ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;
   const dw=d.date?_lbShareSpaced(ctx,d.date,R,hy,3,'right'):0;
   let us=28;ctx.font='700 '+us+'px '+BC;
-  while(us>18&&[...d.brand].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0)>CW-LG-20-dw-24){us-=1;ctx.font='700 '+us+'px '+BC;}
-  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,d.brand,X+LG+20,hy,5,'left');
+  const _bw=t=>[...t].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0),_bmax=CW-LG-20-dw-24;
+  while(us>18&&_bw(d.brand)>_bmax){us-=1;ctx.font='700 '+us+'px '+BC;}
+  const _brand=_bw(d.brand)>_bmax?'MYBJJ':d.brand;   // 202: never past the line; the gyms drop first
+  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,_brand,X+LG+20,hy,5,'left');
   // FIGHT CARD / FINAL CARD, the title (last word blue), the place line
   ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;_lbShareSpaced(ctx,d.eyebrow,X,196,8,'left');
   const words=d.title.split(/\s+/).filter(Boolean);
@@ -30758,6 +30764,20 @@ function _evInUnit(e,unit){
   if(!e)return false;
   if(!unit)return true;
   return (e.units||[]).includes(unit.id)||(e.unitDbIds||[]).includes(unit._dbId);
+}
+// 202 — THE gym label of an event (an EVENTS entry: unitDbIds; a feed row: unit_ids,
+// unit_names). One gym -> its name; two -> "A & B" (names sorted); three or more ->
+// "N gyms". Ids the client has no unit for fall back to the row's unit_names.
+function _evGymsLabel(ev){
+  if(!ev)return '';
+  const ids=ev.unitDbIds||ev.unit_ids||[];
+  let names=ids.map(id=>{const u=UNITS.find(x=>x&&x._dbId===id);return u&&u.name?String(u.name).trim():'';}).filter(Boolean);
+  if(names.length<ids.length&&Array.isArray(ev.unit_names))names=ev.unit_names.map(x=>String(x||'').trim()).filter(Boolean);
+  names=[...new Set(names)].sort((a,b)=>a.localeCompare(b));
+  if(!names.length)return '';
+  if(names.length===1)return names[0];
+  if(names.length===2)return names[0]+' & '+names[1];
+  return names.length+' gyms';
 }
 function _evRowToLocal(r){
   return{id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[],
