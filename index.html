@@ -14804,7 +14804,7 @@ function rEvents(isA){
   // today). Both upcoming → nearest first; both past → most recent first;
   // upcoming always above past; undated rows sink to the bottom.
   const _evToday=new Date(); _evToday.setHours(0,0,0,0);
-  const filtered=EVENTS.filter(e=>!e.units||e.units.includes(curUnitId))
+  const filtered=EVENTS.filter(e=>_evInUnit(e,curUnit))
     .sort((a,b)=>{
       const da=_parseISODate(a._dateIso||a.date);
       const db=_parseISODate(b._dateIso||b.date);
@@ -17282,8 +17282,9 @@ function rEEdit(){
   const typeRow=isCD
     ?'<div class="erow"><div class="elbl">Type</div><div class="einput" style="flex:1;text-align:right;color:var(--text)">Challenge Day</div><input type="hidden" id="ev-type" value="challenge_day"/></div>'
     :'<div class="erow"><div class="elbl">Type</div><select class="esel" id="ev-type" onchange="_evTypeChanged(this.value)">'+typeOpts+'</select></div>';
-  // Gyms / Sign ups close / Pull outs close: in the DOM always, shown only for
-  // Challenge Day (_evTypeChanged flips display, no re-render, typed values stay).
+  // Sign ups close / Pull outs close: in the DOM always, shown only for Challenge Day
+  // (_evTypeChanged flips display, no re-render, typed values stay). Gyms shows for
+  // every type: an event can run at one gym or across several.
   const cdShow=(v.type==='challenge_day')?'':'display:none';
   // Gyms: a row that opens the checklist dialog (rEvGymDlg). The choice lives in
   // S.evGymSel (set when the editor opens), not in the DOM.
@@ -17293,7 +17294,7 @@ function rEEdit(){
   const _lbl=(t,hint)=>'<div style="flex-shrink:0;min-width:80px"><div class="elbl" style="white-space:nowrap">'+t+'</div>'
     +(hint?'<div style="font-size:12px;color:var(--text3);margin-top:2px;white-space:nowrap">'+hint+'</div>':'')+'</div>';
   const _dIn='flex:1;width:100%;background:none;border:none;outline:none;font-family:Barlow,sans-serif;font-size:14px;color:var(--text);text-align:right;direction:rtl;unicode-bidi:plaintext;min-height:28px;-webkit-appearance:none;appearance:none';
-  const cdRows='<div class="erow ev-cdrow" id="ev-gyms-row" role="button" tabindex="0" onclick="openEvGyms()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openEvGyms();}" style="cursor:pointer;'+cdShow+'"><div class="elbl">Gyms</div>'
+  const cdRows='<div class="erow" id="ev-gyms-row" role="button" tabindex="0" onclick="openEvGyms()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openEvGyms();}" style="cursor:pointer"><div class="elbl">Gyms</div>'
       +'<div style="flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:14px;color:var(--text);min-height:28px;text-align:right">'+gymVal
       +'<span style="color:var(--text3);display:inline-flex;flex-shrink:0"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span></div></div>'
     +'<div class="erow ev-cdrow" style="'+cdShow+'">'+_lbl('Sign ups close')+'<input id="ev-sclose" type="date" value="'+escAttr(v.sclose)+'"'+_evCapAttrs(v.date)+' aria-label="Sign ups close" style="'+_dIn+'"/></div>'
@@ -30567,9 +30568,16 @@ async function toggleEv(id,intent){
   render();
 }
 // S.evGymSel: the editor's Gyms (unit _dbIds). New event: every active unit;
-// editing: the event's own unitDbIds (active units only, the ones the dialog lists).
+// editing: the event's own unitDbIds (active units only, the ones the dialog lists);
+// an older row with no unit_ids falls back to its unit_legacy_ids, then the current unit.
 function openAddEv(){_evCoverReset();S.addEv=true;S.editEv=null;S.evTell=false;S.evAud='all';S.evGymSel=_evGymUnits(null).map(u=>u._dbId);S.evGymDlg=null;render();}
-function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;_evCoverReset();S.editEv={...e};S.addEv=false;S.evGymSel=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);S.evGymDlg=null;render();}
+function openEditEv(id){const e=EVENTS.find(x=>x.id===id);if(!e)return;_evCoverReset();S.editEv={...e};S.addEv=false;S.evGymSel=_evGymSelFor(e);S.evGymDlg=null;render();}
+function _evGymSelFor(e){
+  let ids=_evGymUnits(e.unitDbIds||[]).map(u=>u._dbId);
+  if(!ids.length)ids=UNITS.filter(u=>u&&u.active&&u._dbId&&(e.units||[]).includes(u.id)).map(u=>u._dbId);
+  if(!ids.length){const cu=UNITS.find(u=>u&&u.name===S.unit);if(cu&&cu.active&&cu._dbId)ids=[cu._dbId];}
+  return ids;
+}
 function closeEEdit(){_evCoverReset();S.editEv=null;S.addEv=false;S.evTell=false;S.evAud='all';S.evGymSel=null;S.evGymDlg=null;render();}
 // The deadline pickers stop at the event day and mark it with a dot (mock p2).
 function _evCapAttrs(d){return d?' max="'+escAttr(d)+'" data-fx-mark="'+escAttr(d)+'" data-fx-hint="'+escAttr('On or before the event, '+_dowDM(d)+'.')+'"':'';}
@@ -30657,6 +30665,13 @@ function _evTypeChanged(v){
 // e.options is absent).
 // THE events row -> EVENTS entry mapper (hydrate and saveEv). Challenge Day 2B:
 // signupsCloseOn / pullsCloseOn are the 191 deadlines ('YYYY-MM-DD' or null).
+// An event shows in a unit when that unit is ANY of its gyms (unit_legacy_ids or
+// unit_ids, as RLS events_select: current_unit() = ANY(unit_ids)).
+function _evInUnit(e,unit){
+  if(!e)return false;
+  if(!unit)return true;
+  return (e.units||[]).includes(unit.id)||(e.unitDbIds||[]).includes(unit._dbId);
+}
 function _evRowToLocal(r){
   return{id:r.legacy_id,_dbId:r.id,title:r.title,date:r.date_text||r.date,_dateIso:r.date||'',type:r.type,desc:r.description||'',link:r.link||'',competing:r.competing_legacy_ids||[],supporting:r.supporting_legacy_ids||[],units:r.unit_legacy_ids||[],unitDbIds:r.unit_ids||[],
     signupsCloseOn:r.signups_close_on?String(r.signups_close_on).slice(0,10):null,
@@ -30681,14 +30696,12 @@ async function saveEv(){
     pClose=(document.getElementById('ev-pclose')||{}).value||'';
     if(!sClose||!pClose){showSaveToast2('Challenge Day needs both dates: Sign ups close and Pull outs close.','error',5000);return;}
     if(sClose>dateIso||pClose>dateIso){showSaveToast2('Sign ups close and Pull outs close must be on or before the event date.','error',5000);return;}
-    cdGyms=_evGymUnits(S.evGymSel||[]);   // the Gyms dialog's choice
-    if(!cdGyms.length){showSaveToast2('Pick at least one gym.','error');return;}
   }
+  // Every type: the gyms are the ones picked in the Gyms dialog, not the current unit.
+  cdGyms=_evGymUnits(S.evGymSel||[]);
+  if(!cdGyms.length){showSaveToast2('Pick at least one gym.','error');return;}
   const cli=initSupabase();
   if(!cli){showSaveToast2('Connection issue','error');return;}
-  const curUnit=UNITS.find(u=>u.name===S.unit);
-  const uid=curUnit?curUnit.id:null;
-  const uDbId=curUnit?curUnit._dbId:null;
   // Batch programme-fixup — write BOTH unit_ids (uuid[]) and
   // unit_legacy_ids (text[]). The RLS events_select policy filters by
   // unit_ids; without it, students/parents couldn't see admin-created
@@ -30697,12 +30710,10 @@ async function saveEv(){
   const payload={
     title,type,description:desc,link:link||null,
     date:dateIso,date_text:null,
-    unit_legacy_ids:uid?[uid]:[],
-    unit_ids:uDbId?[uDbId]:[]
+    unit_legacy_ids:cdGyms.map(u=>u.id).filter(Boolean),
+    unit_ids:cdGyms.map(u=>u._dbId)
   };
   if(isCD){
-    payload.unit_legacy_ids=cdGyms.map(u=>u.id).filter(Boolean);
-    payload.unit_ids=cdGyms.map(u=>u._dbId);
     payload.signups_close_on=sClose;
     payload.pullouts_close_on=pClose;
   }
