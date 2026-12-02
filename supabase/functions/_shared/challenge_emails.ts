@@ -10,6 +10,8 @@ import { renderLayout, type LayoutBlock } from "./email_layout.ts";
 import { unsubLink } from "./unsub_link.ts";
 
 export const CHALLENGE_SUBJECT = "Your Challenge Day opponent is ready";
+// 203: a member a coach added through "Not signed up yet" (is_invite).
+export const CHALLENGE_INVITE_SUBJECT = "Challenge Day invite";
 export const APP_URL = "https://mybjj-app.com/";
 
 export type ChallengeCand = {
@@ -19,6 +21,7 @@ export type ChallengeCand = {
   opponent_degree: number | null; opponent_prog: string | null;
   event_date: string; pullouts_close_on: string | null; unit_name: string | null;
   attempt_status: string | null;
+  is_invite?: boolean | null;   // 203, last column of challenge_email_candidates; absent before 203
 };
 
 const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -58,11 +61,28 @@ export function renderChallengeEmail(c: ChallengeCand, unsubscribeUrl: string | 
   const belt = beltLabel(c.opponent_belt);
   const from = (c.opponent_gym ? ` from ${String(c.opponent_gym).trim()}` : "") + (belt ? ` (${belt})` : "");
   const date = fmtLongDate(c.event_date);
-  const matched = `A coach matched ${who} with ${opp}${from} for Challenge Day on ${date}.`;
-  const action = c.is_guardian
+  const invite = c.is_invite === true;
+  const subject = invite ? CHALLENGE_INVITE_SUBJECT : CHALLENGE_SUBJECT;
+  // 203: the invitation's words (same as the app notification); a kid's opponent name
+  // ends in "L." already, so no second full stop.
+  const oppEnd = (s: string) => s + (s.endsWith(".") ? "" : ".");
+  const matched = invite
+    ? (c.is_guardian
+      ? `A coach thinks ${kid} would be a good match for ${oppEnd(opp + from)} Challenge Day is on ${date}.`
+      : `A coach thinks you'd be a good match for ${oppEnd(opp + from)} Challenge Day is on ${date}.`)
+    : `A coach matched ${who} with ${opp}${from} for Challenge Day on ${date}.`;
+  const action = invite
+    ? (c.is_guardian
+      ? `Want ${kid} to fight? Open the app to confirm, or tap Can't make it.`
+      : "Want to fight? Open the app to confirm, or tap Can't make it.")
+    : c.is_guardian
     ? `Open the app to confirm, or tap Can't make it if ${kid} can't fight.`
     : "Open the app to confirm, or tap Can't make it if you can't fight.";
-  const why = c.is_guardian
+  const why = invite
+    ? (c.is_guardian
+      ? `You're getting this because a coach invited ${kid} to Challenge Day at myBJJ.`
+      : "You're getting this because a coach invited you to Challenge Day at myBJJ.")
+    : c.is_guardian
     ? `You're getting this because ${kid} signed up for Challenge Day at myBJJ.`
     : "You're getting this because you signed up for Challenge Day at myBJJ.";
 
@@ -73,13 +93,13 @@ export function renderChallengeEmail(c: ChallengeCand, unsubscribeUrl: string | 
     { t: "button", label: "Open myBJJ", href: APP_URL, primary: true },
   ];
   const html = renderLayout({
-    subject: CHALLENGE_SUBJECT,
+    subject,
     blocks,
     footer: { academy: c.unit_name || null, why, unsubscribeUrl, unsubscribePrompt: CHALLENGE_UNSUB_PROMPT },
   });
   const text = [greeting, "", matched, "", action, "", `Open myBJJ: ${APP_URL}`, "", why,
     ...(unsubscribeUrl ? [`${CHALLENGE_UNSUB_PROMPT} Unsubscribe: ${unsubscribeUrl}`] : [])].join("\n");
-  return { subject: CHALLENGE_SUBJECT, html, text };
+  return { subject, html, text };
 }
 
 // Made-up fighter for dry-run samples and test sends. Never a real person.

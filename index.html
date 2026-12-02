@@ -15108,6 +15108,22 @@ function _cdMeta(en,noWeightWord){
   if(en.age!=null)bits.push(escHtml(en.age+' yrs'));
   return bits.join(' · ');
 }
+// 203 — why a suggestion is close to the open person `en` (a board entry):
+// "gym · 1 kg heavier · 1 yr younger". The differences are the candidate's against en;
+// a missing weight on either side reads "no weight" (amber), a missing age is left out.
+function _cdWhy(en,c){
+  const bits=[];
+  if(c&&c.gym)bits.push(escHtml(c.gym));
+  const n=v=>(v==null||v==='')?null:Number(v);
+  const w0=n(en&&en.weight_kg),w1=n(c&&c.weight_kg);
+  if(w0==null||w1==null||isNaN(w0)||isNaN(w1))bits.push('<span style="color:var(--amber-text)">no weight</span>');
+  else{const d=Math.round(w1-w0);bits.push(d===0?'same weight':Math.abs(d)+' kg '+(d>0?'heavier':'lighter'));}
+  const a0=n(en&&en.age),a1=n(c&&c.age);
+  if(a0!=null&&a1!=null&&!isNaN(a0)&&!isNaN(a1)){const d=Math.round(a1-a0);bits.push(d===0?'same age':Math.abs(d)+(Math.abs(d)===1?' yr ':' yrs ')+(d>0?'older':'younger'));}
+  return bits.join(' · ');
+}
+// 203: INVITED (grey, like GUEST) while an invitation is open (challenge_board 'invited').
+function _cdTags(en){return (en&&en.is_guest?_CD_GUEST():'')+(en&&en.invited?_cdTag('INVITED','grey'):'');}
 // Sydney calendar day of a timestamp, and "today 9:12" / "Fri 5 Dec".
 function _cdSydKey(ts){try{return new Date(ts).toLocaleDateString('en-CA',{timeZone:'Australia/Sydney'});}catch(_){return '';}}
 function _cdWhen(ts,withTime){
@@ -15277,7 +15293,7 @@ function _cdOppPulledFight(b,en){
 }
 function _cdPersonHead(en,size,nameSize,metaHtml){
   return '<div'+_nameLink(en,null,{attr:true})+'>'+_cdAv(en,size)+'</div>'
-    +'<div style="flex:1;min-width:0"><div style="font-size:'+nameSize+'px;color:var(--text);display:flex;align-items:center;gap:6px"><span>'+_nameLink(en,en.name)+'</span>'+(en.is_guest?_CD_GUEST():'')+'</div>'
+    +'<div style="flex:1;min-width:0"><div style="font-size:'+nameSize+'px;color:var(--text);display:flex;align-items:center;gap:6px"><span>'+_nameLink(en,en.name)+'</span>'+_cdTags(en)+'</div>'
     +metaHtml;
 }
 function _cdWithoutRow(b,en,i){
@@ -15298,6 +15314,7 @@ function _cdWithoutRow(b,en,i){
       +pulledLine
       +'<div class="ev-stat-k" style="margin:0 0 4px">Closest match first</div>'
       +'<div id="cd-sugg-rows">'+_cdSuggRows()+'</div>'
+      +'<div id="cd-mem">'+_cdMemHtml()+'</div>'
       +'<div style="margin-top:8px">'+_cdSearchBox('cd-sugg-q','Search',(cd.sugg&&cd.sugg.q)||'','_cdSetSuggQ',10)+'</div>'
       +'<div style="display:flex;gap:8px"><button class="bsm" data-en="'+escAttr(en.entry_id)+'" onclick="openCdWeight(this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>Edit details</button>'
       +'<button class="bdel" style="margin-left:auto" data-en="'+escAttr(en.entry_id)+'" onclick="openCdPull(this.dataset.en)"'+(S.cdBusy?' disabled':'')+'>Pull out</button></div>'
@@ -15332,9 +15349,53 @@ function _cdToggleOpen(entryId){
   const cd=S.cd;if(!cd||!entryId)return;
   if(cd.open===entryId){cd.open=null;cd.sugg=null;render();return;}
   cd.open=entryId;
-  cd.sugg={entry:entryId,rows:null,loading:true,err:false,q:''};
+  // 203: mem = challenge_member_suggest (members not signed up), loaded alongside
+  cd.sugg={entry:entryId,rows:null,loading:true,err:false,q:'',mem:{rows:null,loading:true,err:false,more:false}};
   render();
   _cdFetchSugg(entryId);
+  _cdFetchMem(entryId);
+}
+async function _cdFetchMem(entryId){
+  const cli=initSupabase();
+  let r=null;
+  try{r=cli?await cli.rpc('challenge_member_suggest',{p_entry:entryId,p_limit:10}):null;}catch(e){r={error:e};}
+  const cd=S.cd;if(!cd||!cd.sugg||cd.sugg.entry!==entryId||!cd.sugg.mem)return;   // stale
+  const m=cd.sugg.mem;m.loading=false;
+  if(!r||r.error||!Array.isArray(r.data)){console.warn('[mybjj] challenge_member_suggest:',r&&r.error);m.err=true;m.rows=[];}
+  else m.rows=r.data;
+  _cdPaint('cd-mem',_cdMemHtml);
+}
+function _cdMemMore(){const cd=S.cd;const m=cd&&cd.sugg&&cd.sugg.mem;if(!m)return;m.more=true;_cdPaint('cd-mem',_cdMemHtml);}
+// 203 — "Not signed up yet" (mock k0/k1): nothing while loading, one muted line on error,
+// top 3 then Show more (up to 10). Kids: initials only, never a photo.
+function _cdMemHtml(){
+  const cd=S.cd;const sg=cd&&cd.sugg;const m=sg&&sg.mem;
+  if(!m||m.loading)return '';
+  if(m.err)return '<div style="font-size:13px;color:var(--text3);padding:8px 0 0">Couldn\'t load members who haven\'t signed up.</div>';
+  const b=_cdBoardOf(cd.ev);
+  const en=_cdEntry(b,sg.entry)||{};
+  const q=String(sg.q||'').trim().toLowerCase();
+  const all=(m.rows||[]).filter(r=>r&&_cdMatchQ(r,q));
+  const rows=m.more?all.slice(0,10):all.slice(0,3);
+  const head='<div class="ev-stat-k" style="margin:14px 0 2px">Not signed up yet</div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-bottom:2px">'+escHtml('Members close to '+(_cdFirst(en.name)||'them')+'. Only coaches see this.')+'</div>';
+  if(!rows.length)return head+'<div style="font-size:13px;color:var(--text3);padding:6px 0 2px">'+(q?'No one matches.':'No other members to suggest.')+'</div>';
+  const list=rows.map((r,i)=>{
+    const kid=r.prog==='kids';
+    const loc=kid?null:STUDENTS.find(x=>x&&x._dbId===r.student_id);
+    const a=kid?av(_cdIni(r.name),r.belt||'',30)
+      :avStu({prog:'adult',photoUrl:loc&&loc.photoUrl||null,initials:_cdIni(r.name),belt:r.belt||'',_dbId:r.student_id},30);
+    const who={student_id:r.student_id,prog:r.prog};
+    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;'+(i?'border-top:1px solid var(--border);':'')+'">'
+      +'<div'+_nameLink(who,null,{attr:true})+'>'+a+'</div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:13px;color:var(--text)">'+_nameLink(who,r.name||'')+'</div>'
+      +'<div style="font-size:11px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_cdWhy(en,r)+'</div></div>'
+      +_cdBelt(r.belt,r.degree,r.prog,true)
+      +'<button class="bsm" style="flex-shrink:0" data-a="'+escAttr(sg.entry)+'" data-sid="'+escAttr(r.student_id)+'" onclick="openCdInvite(this.dataset.a,this.dataset.sid)"'+(S.cdBusy?' disabled':'')+'>Add fight</button>'
+    +'</div>';
+  }).join('');
+  const more=(!m.more&&all.length>3)?'<button class="ev-more" style="padding:8px 0 2px;font-size:13px" onclick="_cdMemMore()">Show more</button>':'';
+  return head+'<div>'+list+'</div>'+more;
 }
 async function _cdFetchSugg(entryId){
   const cli=initSupabase();
@@ -15346,7 +15407,7 @@ async function _cdFetchSugg(entryId){
   else cd.sugg.rows=r.data;
   _cdPaint('cd-sugg-rows',_cdSuggRows);
 }
-function _cdSetSuggQ(v){const cd=S.cd;if(!cd||!cd.sugg)return;cd.sugg.q=String(v||'');_cdPaint('cd-sugg-rows',_cdSuggRows);}
+function _cdSetSuggQ(v){const cd=S.cd;if(!cd||!cd.sugg)return;cd.sugg.q=String(v||'');_cdPaint('cd-sugg-rows',_cdSuggRows);_cdPaint('cd-mem',_cdMemHtml);}
 function _cdSuggRows(){
   const cd=S.cd;const sg=cd&&cd.sugg;if(!sg)return '';
   if(sg.loading)return skelRows(3);
@@ -15354,15 +15415,17 @@ function _cdSuggRows(){
   const b=_cdBoardOf(cd.ev);
   const q=String(sg.q||'').trim().toLowerCase();
   const rows=(sg.rows||[]).filter(r=>r&&_cdMatchQ(r,q));
-  if(!rows.length)return '<div style="font-size:13px;color:var(--text3);padding:8px 0">'+(q?'No one matches.':'Nobody else in this group is free right now.')+'</div>';
+  // 203 (mock k0): nobody else signed up in this group, or all of them already have a fight
+  const me0=_cdEntry(b,sg.entry);
+  const others=(b&&b.entries||[]).some(x=>x&&x.entry_id!==sg.entry&&!x.withdrawn&&x.prog===(me0&&me0.prog));
+  if(!rows.length)return '<div style="font-size:13px;color:var(--text3);padding:8px 0">'+(q?'No one matches.':(others?'Nobody else in this group is free right now.':'Nobody else in this group has signed up yet.'))+'</div>';
   return rows.map((r,i)=>{
     // avatar, GUEST and has_app come from the board row (joined by entry_id)
     const en=_cdEntry(b,r.entry_id)||{entry_id:r.entry_id,name:r.name,prog:r.prog,belt:r.belt,is_guest:false};
-    const m={gym:r.gym,weight_kg:r.weight_kg,height_cm:r.height_cm,age:r.age};
     return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;'+(i?'border-top:1px solid var(--border);':'')+'">'
       +'<div'+_nameLink(en,null,{attr:true})+'>'+_cdAv(en,30)+'</div>'
-      +'<div style="flex:1;min-width:0"><div style="font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px">'+_nameLink(en,r.name)+(en.is_guest?_CD_GUEST():'')+'</div>'
-      +'<div style="font-size:11px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_cdMeta(m,'no weight')+'</div></div>'
+      +'<div style="flex:1;min-width:0"><div style="font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px">'+_nameLink(en,r.name)+_cdTags(en)+'</div>'
+      +'<div style="font-size:11px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_cdWhy(me0,r)+'</div></div>'
       +_cdBelt(r.belt,r.degree,r.prog,true)
       +'<button class="bsm" style="flex-shrink:0" data-a="'+escAttr(sg.entry)+'" data-b="'+escAttr(r.entry_id)+'" onclick="_cdAddFight(this.dataset.a,this.dataset.b)"'+(S.cdBusy?' disabled':'')+'>Add fight</button>'
     +'</div>';
@@ -15586,6 +15649,7 @@ function rCdSheet(){
   if(sh.kind==='weight')return _cdSheetWrap(_cdWeightHtml());
   if(sh.kind==='result')return _cdSheetWrap(_cdResultHtml());   // lot 3 (r2)
   if(sh.kind==='close')return _cdSheetWrap(_cdCloseHtml());     // lot 3 (r3)
+  if(sh.kind==='invite')return _cdSheetWrap(_cdInviteHtml());   // 203 (mock k2)
   return '';
 }
 // A sheet's RPC: busy on the button, error keeps the sheet open, success closes
@@ -15609,6 +15673,38 @@ async function _cdSheetRun(name,args,okMsg){
   render();
   if(okMsg)showSaveToast2(typeof okMsg==='function'?okMsg(r.data):okMsg);
   return r;
+}
+// 203 — "Add fight" on a member who has not signed up (mock k2): one RPC adds them as an
+// invited entry and makes the draft fight.
+function openCdInvite(entryA,sid){
+  const cd=S.cd;const m=cd&&cd.sugg&&cd.sugg.mem;
+  const row=m&&(m.rows||[]).find(r=>r&&r.student_id===sid);
+  if(!row||!entryA||S.cdBusy)return;
+  S.cdSheet={kind:'invite',a:entryA,m:row,busy:false};render();
+}
+function _cdInviteHtml(){
+  const sh=S.cdSheet;const b=_cdBoardOf(S.cd.ev);
+  const en=_cdEntry(b,sh.a)||{};const m=sh.m||{};
+  const A=_cdFirst(en.name)||'them',B=_cdFirst(m.name)||'them';
+  const kid=m.prog==='kids';
+  const loc=kid?null:STUDENTS.find(x=>x&&x._dbId===m.student_id);
+  const mAv=kid?av(_cdIni(m.name),m.belt||'',36)
+    :avStu({prog:'adult',photoUrl:loc&&loc.photoUrl||null,initials:_cdIni(m.name),belt:m.belt||'',_dbId:m.student_id},36);
+  const row=(avHtml,name,meta,belt,prog,i)=>'<div style="padding:12px 16px;'+(i?'border-top:1px solid var(--border);':'')+'"><div style="display:flex;align-items:center;gap:12px">'+avHtml
+    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+escHtml(name||'')+'</div><div style="font-size:12px;color:var(--text2);margin-top:1px">'+meta+'</div></div>'
+    +'<div style="flex-shrink:0">'+_cdBelt(belt,0,prog,true)+'</div></div></div>';
+  return _cdSheetTitle('Pair '+A+' with '+B+'?',6)
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+escHtml(B+' isn\'t signed up. They\'re added to the sign ups and the fight starts as a draft. When you send, they get an invite to confirm.')+'</div>'
+    +'<div class="card" style="padding:0;overflow:hidden;margin-bottom:0">'
+      +row(_cdAv(en,36),en.name,_cdMeta(en),en.belt,en.prog,0)
+      +row(mAv,m.name,_cdMeta({gym:m.gym,weight_kg:m.weight_kg,height_cm:m.height_cm,age:m.age},'no weight'),m.belt,m.prog,1)
+    +'</div>'
+    +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="cdInvite()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Adding…':'Add and pair')+'</button>');
+}
+function cdInvite(){
+  const sh=S.cdSheet;if(!sh||sh.kind!=='invite'||sh.busy)return;
+  const B=_cdFirst(sh.m&&sh.m.name)||'They';
+  _cdSheetRun('challenge_invite_fight',{p_entry:sh.a,p_student:sh.m.student_id},'Draft fight added. '+B+' is in the sign ups.');
 }
 // integer from an input, '' -> null, NaN -> undefined (invalid)
 function _cdInt(id){const v=String((document.getElementById(id)||{}).value||'').trim();if(!v)return null;const n=Number(v);return Number.isInteger(n)?n:undefined;}
@@ -15967,8 +16063,10 @@ const _CDM_STATE={
     if(!f)return '<div class="ev-part">'+_cdmHead(p)+_cdmLine('A coach matched '+(_cdmIsSelf(p)?'you':_cdmName(p))+'.')+_cdmCant(evId,p)+'</div>';
     if(_cdmUnanswered(f)){
       const tag=_cdTag(_cdmIsSelf(p)?'CONFIRM YOUR FIGHT':'CONFIRM '+_cdmName(p).toUpperCase()+'\'S FIGHT','amber');
-      const txt=_cdmIsSelf(p)?'A coach matched you. Confirm so it goes on the fight card.'
-        :'A coach matched '+_cdmName(p)+'. Kids only fight kids.';
+      const txt=p.invited                                                     // 203: an invitation
+        ?(_cdmIsSelf(p)?'You\'re invited to fight. Confirm so it goes on the fight card.':_cdmName(p)+' is invited to fight. Kids only fight kids.')
+        :(_cdmIsSelf(p)?'A coach matched you. Confirm so it goes on the fight card.'
+        :'A coach matched '+_cdmName(p)+'. Kids only fight kids.');
       const busy=S.cdmBusy===f.fight_id;
       return '<div class="ev-part">'+_cdmHead(p,tag)+_cdmLine(txt)+_cdmTale(p,f)
         +'<div class="ev-acts"><button class="ev-btn is-comp is-on-comp" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();cdmConfirm(this.dataset.ev,this.dataset.sid)"'+(busy?' disabled':'')+'>'+(busy?'Confirming…':'Confirm')+'</button>'
@@ -16052,9 +16150,15 @@ async function _cdmRpc(name,args){
   if(!r||r.error){console.warn('[mybjj] '+name+':',r&&r.error);showSaveToast2(friendlyMutationError(r&&r.error),'error');return null;}
   return r;
 }
+// 203: an invited person never filled the sign up details. Missing weight, height or
+// birthday is asked once (the sign up dialog, saved to the profile), then Confirm runs.
+function _cdmNeedsDetails(p){const pr=(p&&p.profile)||{};return pr.weight_kg==null||pr.height_cm==null||!pr.has_dob;}
 async function cdmConfirm(evId,sid){
   const p=_cdmPerson(evId,sid);const f=p&&p.fight;
   if(!p||!f||!p.entry_id||S.cdmBusy)return;
+  if(p.invited&&_cdmNeedsDetails(p)&&_cdmLocal(p)&&!(S.cdmAsked&&S.cdmAsked[p.entry_id])){
+    S.cdmSheet={kind:'signup',ev:evId,sid,busy:false,invite:true};render();return;
+  }
   S.cdmBusy=f.fight_id;render();
   const r=await _cdmRpc('challenge_respond',{p_fight:f.fight_id,p_entry:p.entry_id,p_response:'confirmed'});
   if(r)await _cdmLoad(evId,true);
@@ -16087,8 +16191,9 @@ function _cdmSignupHtml(){
   const line=self?'Your opponent sees your belt, age, height and weight.'
     :'Kids only fight kids. The other parent sees '+nm+'\'s belt, age, height and weight.';
   const dob=prof.has_dob?'':'<div class="erow"><div class="elbl">Birthday</div><input id="cdm-dob" class="einput" type="date" max="'+escAttr(dk(TODAY))+'" placeholder="'+escAttr(self?'Add your birthday':'Add '+nm+'\'s birthday')+'" aria-label="Birthday"/></div>';
-  const lbl=self?'Sign up':'Sign up '+nm;
-  return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">'+escHtml(self?'Sign up to fight':'Sign up '+nm)+'</div>'
+  const lbl=sh.invite?'Confirm':(self?'Sign up':'Sign up '+nm);                       // 203: invite confirm
+  const ttl=sh.invite?(self?'Confirm your fight':'Confirm '+nm+'\'s fight'):(self?'Sign up to fight':'Sign up '+nm);
+  return '<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">'+escHtml(ttl)+'</div>'
     +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+escHtml(line)+'</div>'
     +'<div class="ef">'
       +'<div class="erow"><div class="elbl">Weight</div><input id="cdm-w" class="einput" type="number" inputmode="numeric" min="10" max="250" step="1" placeholder="Add weight" value="'+escAttr(prof.weight_kg!=null?prof.weight_kg:'')+'"/></div>'
@@ -16096,7 +16201,7 @@ function _cdmSignupHtml(){
       +dob
     +'</div>'
     +'<div style="font-size:12px;color:var(--text3);line-height:1.5">'+escHtml(self?'Saved to your profile.':'Saved to '+nm+'\'s profile.')+'</div>'
-    +_cdmBtns('Cancel','<button class="bblue" style="flex:1" onclick="cdmSignup()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Signing up…':escHtml(lbl))+'</button>');
+    +_cdmBtns('Cancel','<button class="bblue" style="flex:1" onclick="cdmSignup()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?(sh.invite?'Confirming…':'Signing up…'):escHtml(lbl))+'</button>');
 }
 async function cdmSignup(){
   const sh=S.cdmSheet;if(!sh||sh.busy)return;
@@ -16106,6 +16211,7 @@ async function cdmSignup(){
   if(!_cdRange(w,10,250,'Weight')||!_cdRange(h,80,230,'Height'))return;
   const dobEl=document.getElementById('cdm-dob');
   const dob=dobEl&&dobEl.value?String(dobEl.value).slice(0,10):null;
+  if(sh.invite)return _cdmInviteConfirm(sh,p,w,h,dob);
   sh.busy=true;render();
   const r=await _cdmRpc('challenge_sign_up',{p_event:sh.ev,p_student:p.student_id,p_weight_kg:w,p_height_cm:h,p_dob:dob});
   if(S.cdmSheet===sh)sh.busy=false;
@@ -16119,6 +16225,25 @@ async function cdmSignup(){
   showSaveToast2(_cdmIsSelf(p)?'You\'re signed up.':_cdmName(p)+' is signed up.');
 }
 function openCdmCant(evId,sid){const p=_cdmPerson(evId,sid);if(!p||!p.entry_id)return;S.cdmSheet={kind:'cant',ev:evId,sid,busy:false};render();}
+// 203: the invite confirm's details go through edit_student_self (only the keys sent
+// change; the student or a managing guardian), so it works after sign ups close. Then
+// the usual challenge_respond confirm.
+async function _cdmInviteConfirm(sh,p,w,h,dob){
+  const s=_cdmLocal(p);const f=p.fight;if(!s||!f)return;
+  sh.busy=true;render();
+  const payload={weight_kg:w};
+  if(h!=null)payload.height_cm=h;
+  if(dob)payload.date_of_birth=dob;
+  const r1=await _cdmRpc('edit_student_self',{p_legacy_id:s.id,p_payload:payload});
+  if(!r1){if(S.cdmSheet===sh)sh.busy=false;render();return;}
+  s.weightKg=w;if(h!=null)s.heightCm=h;if(dob&&!s.dob)s.dob=dob;
+  S.cdmAsked=S.cdmAsked||{};S.cdmAsked[p.entry_id]=true;
+  const r=await _cdmRpc('challenge_respond',{p_fight:f.fight_id,p_entry:p.entry_id,p_response:'confirmed'});
+  if(S.cdmSheet===sh)S.cdmSheet=null;
+  await _cdmLoad(sh.ev,true);
+  render();
+  if(r)showSaveToast2(r.data==='confirmed'?'Confirmed. The fight is on the card.':'Confirmed.');
+}
 function _cdmCantHtml(){
   const sh=S.cdmSheet;const p=_cdmPerson(sh.ev,sh.sid);if(!p)return '';
   const st=(_cdmData(sh.ev)||{}).st||{};
@@ -16286,7 +16411,7 @@ function _cdNewsFor(p,e,today){
   else if(p.status==='looking_again')state='again';
   else if(p.status==='confirmed'&&f&&days<=6)state='week';
   if(!state)return null;
-  return {state,p,f,e,days,key:'mybjj_cdnews:'+p.entry_id+':'+state+':'+opp};
+  return {state,p,f,e,days,invited:state==='found'&&!!p.invited,key:'mybjj_cdnews:'+p.entry_id+':'+state+':'+opp};
 }
 function _cdNewsHidden(k){try{return localStorage.getItem(k)==='1';}catch(_){return false;}}
 function _cdNewsList(today){
@@ -16314,7 +16439,7 @@ function _cdNewsCard(n){
   const link=t=>'<div style="margin-top:10px"><button class="ev-more" onclick="event.stopPropagation();_cdmOpenFromNotif()">'+escHtml(t)+'</button></div>';
   let body='',close='';
   if(n.state==='found'){
-    body=title(self?'You have an opponent':nm+' has an opponent')
+    body=title(n.invited?(self?'You\'re invited to fight':nm+' is invited to fight'):(self?'You have an opponent':nm+' has an opponent'))   // 203
       +line(self?'Confirm so the fight goes on the card.':'Confirm so '+nm+'\'s fight goes on the card.')
       +_cdmCompact(p,f)
       +'<button class="bblue" style="margin-top:12px" onclick="event.stopPropagation();_cdmOpenFromNotif()">'+escHtml(self?'See your fight':'See '+nm+'\'s fight')+'</button>';
