@@ -3115,6 +3115,8 @@ function _evOpts(e){return (e&&e.type==='challenge_day')?['supporting']:((e&&e.o
 // "closed" once the Sydney date (TODAY) is past it.
 function _cdDeadlineText(e){
   if(!e||e.type!=='challenge_day')return '';
+  const _md=_cdmData(e._dbId);
+  if((_md&&_md.res&&_md.res.closed_at)||_crClosed(e._dbId))return 'Results are in';     // 199 (r4)
   const t=dk(TODAY);
   const sc=e.signupsCloseOn,pc=e.pullsCloseOn;
   const sDone=!!(sc&&t>sc),pDone=!!(pc&&t>pc);
@@ -6852,7 +6854,7 @@ function rStuProf(){
 <div class="shdr"><button class="sback" onclick="profileBack()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg> ${backLbl}</button><div class="stitle">${escHtml(s.name)}</div></div>
 <div class="sbody">
 
-${_renderProfileHeader(s,{kind:'student',editHandler:editHandler})}
+${_renderProfileHeader(s,{kind:'student',editHandler:editHandler,extraLine:_frLine(s._dbId)})}
 ${_progDobWarnHtml}
 
 <!-- Section 1: Admin actions (owner/professor) — peer-gated -->
@@ -6875,6 +6877,9 @@ ${healthLine}
 <!-- Section 3: Journey — always visible. G16b collapses entries >3
      to last 3 + "Show all" link. -->
 ${rJnySection(s)}
+
+<!-- 199 (r9): the fight record, when fight_record returns one with a fight -->
+${_frCardHtml(s._dbId)}
 
 <!-- Section 3.5: Social card — G17.2c: visible to every viewer when
      at least one handle resolves; empty otherwise. -->
@@ -9355,6 +9360,7 @@ function _renderProfileHeader(s,opts){
           +(s.belt?beltSVG(s.belt,s.deg||0,prog,110):'')
           +badges.join('')
         +'</div>'
+        +(opts.extraLine||'')                                                               // 199 (r9)
       +'</div>'
     +'</div>'
     +metaRow
@@ -12459,6 +12465,7 @@ function rCommunityWall(){
     .concat(_wallPostRows)
     .concat(_champRows)
     .concat(_startRows)
+    .concat(_crWallRows(curUnitDb,_wallCutoff))                                          // 199: Challenge Day results
     .sort((a,b)=>new Date(b.date)-new Date(a.date));
   const _wallShown=S.wallShown||5;
   const rows=feed.slice(0,_wallShown);
@@ -12493,6 +12500,7 @@ function rCommunityWall(){
     .concat(rows.filter(r=>r.kind==='post'&&r.po).map(r=>r.po.id))
     .concat(rows.filter(r=>r.kind==='champions').map(r=>r.key))
     .concat(rows.filter(r=>r.kind==='race_start').map(r=>r.key))
+    .concat(rows.filter(r=>r.kind==='challenge_results').map(r=>r.key))
     .filter(Boolean);
   _ensureWallReactions(promoIds);
   const beltLabel=k=>(BA[k]||BK[k]||{label:k}).label;
@@ -12507,6 +12515,7 @@ function rCommunityWall(){
     ?'<button onclick="event.stopPropagation();'+call+'" title="Hide from Wall" aria-label="Hide from Wall" style="position:absolute;top:6px;right:6px;z-index:2;width:28px;height:28px;border:none;background:none;color:var(--text3);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;border-radius:50%"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>'
     :'');
   const cards=rows.map(item=>{
+    if(item.kind==='challenge_results')return _crWallCard(item);                           // 199 (r6)
     if(item.kind==='race_start'){
       // 176: a short system post (docs/mocks/race-start-wall.html, option C): an
       // icon, the eyebrow, the line, one fact line; Oss on the post's id and the
@@ -13074,7 +13083,7 @@ async function _ensureWallReactions(ids){
   // 161: 'champions' (a Cup champions card, target = the adult division) too;
   // 172: 'month_champions' (a month's card, target = the division and the month);
   // 176: 'race_start' (a race start card, target = competition_start_posts.id)
-  const r=await cli.from('wall_reactions').select('target_id,reactor_user_id').in('target_type',['promotion','post','member','champions','month_champions','race_start']).in('target_id',ids);
+  const r=await cli.from('wall_reactions').select('target_id,reactor_user_id').in('target_type',['promotion','post','member','champions','month_champions','race_start','challenge_results']).in('target_id',ids);
   S.wallReactionsLoading=false;
   if(r&&r.error){
     console.warn('[mybjj] wall_reactions:',r.error);
@@ -14345,6 +14354,7 @@ function rProgress(){
   // always has exactly two element children.
   var rankTab=_renderRankBox(stu,{kind:'student',metaCols:_metaCols,statStrip:_rStatRow(stu)})
     +'<div class="prog-pair"><div>'+_rTrainingCard(stu)+'</div><div>'+((stu&&stu._dbId)?_rClassHistorySection(stu):'')+'</div></div>'
+    +_frCardHtml(stu&&stu._dbId,{add:true})                                               // 199 (r7)
     +feedbackCard;
   // The "Your BJJ journey" label lives INSIDE the left cell, mirroring the
   // "Recent" label that _rRecentCard emits inside the right one, so both column
@@ -14803,7 +14813,8 @@ function rEvents(isA){
     });
   // Upcoming = dated today-or-later, plus undated (the sort already sinks those
   // to the bottom). Past = everything else. One split, both sections read it.
-  const _evIsUp=(e)=>{const d=_parseISODate(e._dateIso||e.date);return !d||d>=_evToday;};
+  // 199 (r4): a Challenge Day stays a full card for 7 days after the day (its results).
+  const _evIsUp=(e)=>{const d=_parseISODate(e._dateIso||e.date);return !d||d>=_evToday||(e.type==='challenge_day'&&Math.round((_evToday-d)/86400000)<=7);};
   const upcoming=filtered.filter(_evIsUp);
   const past=filtered.filter(e=>!_evIsUp(e));
   // Pager now applies to PAST only — upcoming is always shown in full, because
@@ -14817,7 +14828,9 @@ function rEvents(isA){
     // The participation locals that used to live here moved into _evPartHtml with
     // the block they fed; nothing left in this builder reads them.
     const iso=e._dateIso||null;
-    const rel=_evRelative(iso);
+    // 199 (r4): a recent Challenge Day reads "yesterday" / "3 days ago"
+    const _agoD=(iso&&e.type==='challenge_day'&&iso<dk(TODAY))?Math.round((_evToday-_parseISODate(iso))/86400000):0;
+    const rel=_agoD?(_agoD===1?'yesterday':_agoD+' days ago'):_evRelative(iso);
     const editBtn=isA?('<button onclick="event.stopPropagation();openEditEv(\''+e.id+'\')" style="background:none;border:none;color:var(--text3);font-size:12px;font-family:Barlow Condensed,sans-serif;font-weight:700;cursor:pointer;letter-spacing:.5px;padding:0">EDIT</button>'):'';
     const shareEvBtn=shareBtnHtml('event.stopPropagation();shareEvent(\''+e.id+'\')');
     const topActions='<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto">'+(editBtn||'')+shareEvBtn+'</div>';
@@ -14864,7 +14877,7 @@ function rEvents(isA){
     if(opts.hero){
       head='<div style="display:flex;align-items:flex-start;gap:10px">'
         +'<div style="flex:1;min-width:0">'
-          +'<div style="font-family:Barlow Condensed,sans-serif;font-size:11px;font-weight:700;letter-spacing:2px;color:var(--blue);margin-bottom:6px">'+('NEXT EVENT'+(rel?(' · '+rel.toUpperCase()):''))+'</div>'
+          +'<div style="font-family:Barlow Condensed,sans-serif;font-size:11px;font-weight:700;letter-spacing:2px;color:var(--blue);margin-bottom:6px">'+(_agoD?rel.toUpperCase():('NEXT EVENT'+(rel?(' · '+rel.toUpperCase()):'')))+'</div>'
           +'<div class="ev-head"><div class="ev-t ev-t-hero">'+escHtml(e.title)+'</div>'+badge+'</div>'
           +meta
         +'</div>'+topActions
@@ -15185,8 +15198,11 @@ function rCdPage(){
         +'<div id="cd-su-list">'+_cdSignupsList()+'</div></div>'
       +'<div class="cd-col'+(cd.tab==='card'?' on':'')+'"><div class="slbl cd-coltitle">Fight card · '+n.live+'</div>'+_cdCardList(b)+'</div>'
     +'</div>';
-    if(n.drafts>0){
-      foot='<div class="cpg-foot"><button class="bblue cd-send" onclick="openCdSend()"'+(S.cdBusy?' disabled':'')+'>Send '+n.drafts+(n.drafts===1?' fight':' fights')+'</button></div>';
+    // lot 3 (r1): from the day, the results and Close the day
+    if(b.event&&_crDayReached(b.event.date))_crLoad(cd.ev,false);
+    const closeBtn=_crStaffFoot(b);
+    if(n.drafts>0||closeBtn){
+      foot='<div class="cpg-foot">'+(n.drafts>0?'<button class="bblue cd-send" onclick="openCdSend()"'+(S.cdBusy?' disabled':'')+'>Send '+n.drafts+(n.drafts===1?' fight':' fights')+'</button>':'')+closeBtn+'</div>';
     }
   }
   // Events lot 1: share the card (a1), on the Fight card tab (both columns show
@@ -15347,15 +15363,17 @@ function _cdSections(b){
 }
 function _cdCardList(b){
   const secs=_cdSections(b);
-  const help='<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">Drag to reorder. Tap a fight to edit.</div>';
+  const help=_crStaffIntro(b)||'<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">Drag to reorder. Tap a fight to edit.</div>';   // lot 3 (r1)
   if(!secs.length)return help+'<div class="card" style="text-align:center;padding:24px 16px;font-size:13px;color:var(--text3)">No fights yet. Open someone in Sign ups and add a fight.</div>';
   return help+secs.map((s,si)=>'<div class="slbl">'+s.label+'</div><div class="card cd-sec" data-sec="'+si+'" style="padding:0;overflow:hidden;margin-bottom:16px">'
     +s.fights.map((f,i)=>_cdFightRow(b,f,i)).join('')+'</div>').join('');
 }
-function _cdSideLine(en,struck,right){
+function _cdSideLine(en,struck,right,res){
   const belt=en?beltDef(en.belt,en.prog).label:'';
+  // lot 3 (r1): the winner text/600, the loser text3/400, a draw text/400
+  const rs=res==='win'?';font-weight:600':res==='loss'?';color:var(--text3);font-weight:400':'';
   return '<div style="flex:1;min-width:0;'+(right?'text-align:right':'')+'">'
-    +'<div style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'+(struck?'text-decoration:line-through;color:var(--text3)':'color:var(--text)')+'">'+escHtml(en?en.name:'?')+'</div>'
+    +'<div style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'+(struck?'text-decoration:line-through;color:var(--text3)':'color:var(--text)'+rs)+'">'+escHtml(en?en.name:'?')+'</div>'
     +'<div style="font-size:11px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+escHtml([en&&en.gym,belt].filter(Boolean).join(' · '))+'</div></div>';
 }
 function _cdFightRow(b,f,i){
@@ -15376,11 +15394,12 @@ function _cdFightRow(b,f,i){
     +'<div'+(pulled?'':' data-fid="'+escAttr(f.fight_id)+'" onclick="_cdToggleFight(this.dataset.fid)"')+' style="display:flex;align-items:center;gap:10px;padding:12px 14px 12px 8px;'+(pulled?'':'cursor:pointer')+'">'
       +grip
       +'<div style="width:40px;flex-shrink:0;font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:15px;color:'+(pulled?'var(--text3)':'var(--text)')+'">'+escHtml(t)+'</div>'
-      +_cdSideLine(a,ps===f.entry_a,false)
+      +_cdSideLine(a,ps===f.entry_a,false,_crSideRes(b,f,f.entry_a))
       +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:15px;color:var(--text3)">VS</div>'
-      +_cdSideLine(bb2,ps===f.entry_b,true)
+      +_cdSideLine(bb2,ps===f.entry_b,true,_crSideRes(b,f,f.entry_b))
     +'</div>'
-    +(tags.length?'<div style="padding:0 14px 10px 66px;margin-top:-6px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'');
+    +(tags.length?'<div style="padding:0 14px 10px 66px;margin-top:-6px;display:flex;gap:6px;flex-wrap:wrap">'+tags.join('')+'</div>':'')
+    +_crStaffLine(b,f);                                                                  // lot 3 (r1)
   if(pulled){
     const who=_cdEntry(b,ps);
     html+='<div style="padding:0 16px 12px 66px"><div style="font-size:13px;color:var(--text2);line-height:1.45">'
@@ -15543,6 +15562,8 @@ function rCdSheet(){
   if(sh.kind==='send')return _cdSheetWrap(_cdSendHtml());
   if(sh.kind==='pull')return _cdSheetWrap(_cdPullHtml());
   if(sh.kind==='weight')return _cdSheetWrap(_cdWeightHtml());
+  if(sh.kind==='result')return _cdSheetWrap(_cdResultHtml());   // lot 3 (r2)
+  if(sh.kind==='close')return _cdSheetWrap(_cdCloseHtml());     // lot 3 (r3)
   return '';
 }
 // A sheet's RPC: busy on the button, error keeps the sheet open, success closes
@@ -15793,9 +15814,10 @@ function _cdmLoad(evDbId,force){
   if(!cli){c.err=true;return Promise.resolve(null);}
   c.loading=true;c.err=false;
   const call=(name)=>Promise.resolve(cli.rpc(name,{p_event:evDbId})).then(r=>{if(!r||r.error)throw (r&&r.error)||new Error(name);return r.data;});
-  c.p=Promise.all([call('challenge_my_status'),call('challenge_fight_card'),call('challenge_unmatched')]).then(([st,card,wait])=>{
+  const res=Promise.resolve(cli.rpc('challenge_results',{p_event:evDbId})).then(r=>(r&&!r.error&&r.data&&typeof r.data==='object')?r.data:null,()=>null);   // lot 3
+  c.p=Promise.all([call('challenge_my_status'),call('challenge_fight_card'),call('challenge_unmatched'),res]).then(([st,card,wait,rs])=>{
     c.loading=false;
-    c.data={st:(st&&typeof st==='object')?st:null,card:Array.isArray(card)?card:[],wait:Array.isArray(wait)?wait:[]};
+    c.data={st:(st&&typeof st==='object')?st:null,card:Array.isArray(card)?card:[],wait:Array.isArray(wait)?wait:[],res:rs};
     render();return c.data;
   },e=>{c.loading=false;console.warn('[mybjj] challenge member load:',e);if(!c.data)c.err=true;render();return c.data;});
   return c.p;
@@ -15941,6 +15963,8 @@ const _CDM_STATE={
   },
   confirmed(evId,p){
     const f=p.fight;
+    const _ev=_cdEvent(evId);
+    if(_ev&&_crDayReached(_ev._dateIso))return _cdmAfterDay(evId,p);                     // lot 3 (r4)
     const bits=[];
     if(f&&f.bout_order!=null)bits.push('Fight '+f.bout_order);
     if(f&&f.start_time)bits.push(_cdmTime(f.start_time));
@@ -15979,9 +16003,11 @@ function _cdMemberHtml(e,me){
   }
   const st=d.st||{};
   const people=Array.isArray(st.people)?st.people:[];
-  if(!people.length)return '';
+  const _closed=!!(d.res&&d.res.closed_at);                                               // lot 3 (r4)
+  if(!people.length)return _closed?_cdmResultsStat(id):'';
   const solo=people.length===1?people[0]:null;
   const parts=people.map(p=>_cdmStateHtml(id,p,st,!!solo)).join('');
+  if(_closed)return parts+_cdmResultsStat(id);
   // m4 / m5 / d1: one person with a fight to answer -> no stats part.
   if(solo&&solo.status==='opponent_found'&&_cdmUnanswered(solo.fight))return parts;
   // shared stats part: Fight card + Supporting (the Supporting stat and button are
@@ -16144,14 +16170,14 @@ function rCdmCardPage(){
     const where=[e&&e._dateIso?_evLongDate(e._dateIso):'',gyms].filter(Boolean).join(' · ');
     const pc=st.pullouts_close_on?String(st.pullouts_close_on).slice(0,10):(e&&e.pullsCloseOn)||null;
     const intro='<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">'+escHtml(where)+(where?'<br>':'')
-      +escHtml('Confirmed fights only.'+(pc?' It can change until pull outs close on '+_dowDM(pc)+'.':''))+'</div>';
+      +escHtml((d.res&&d.res.closed_at)?'Results are in.':('Confirmed fights only.'+(pc?' It can change until pull outs close on '+_dowDM(pc)+'.':'')))+'</div>';   // lot 3
     const rows=d.card||[];
     if(!rows.length){
       body=intro+'<div class="card" style="text-align:center;padding:24px 16px;font-size:13px;color:var(--text3)">No confirmed fights yet.</div>';
     }else{
       const main=rows.find(f=>f.billing==='main')||null;
       const rest=rows.filter(f=>f!==main);
-      const sec=(lbl,list)=>list.length?'<div class="slbl">'+lbl+'</div><div class="card" style="padding:0;overflow:hidden">'+list.map((f,i)=>_cdmCardRow(pg.ev,f,i)).join('')+'</div>':'';
+      const sec=(lbl,list)=>list.length?'<div class="slbl">'+lbl+'</div><div class="card" style="padding:0;overflow:hidden">'+list.map((f,i)=>_cdmCardRow(pg.ev,f,i)+_cdmCardResult(pg.ev,f)).join('')+'</div>':'';
       body=intro+(main?_cdmMainCard(pg.ev,main):'')
         +sec('Adults',rest.filter(f=>f.prog!=='kids'))+sec('Kids',rest.filter(f=>f.prog==='kids'));
     }
@@ -16203,6 +16229,7 @@ function _cdmMainCard(evId,f){
       +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:24px;color:var(--text3);padding-top:16px">VS</div>'
       +side(f.b_name,f.b_gym,f.b_belt,true,mine&&mine.side==='b')
     +'</div>'
+    +_cdmCardResult(evId,f).replace('padding:0 14px 12px;margin-top:-4px;','padding:0 0 10px;')   // lot 3
     +'<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--border)">'
       +beltCell(f.a_belt,f.a_degree,false)
       +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-size:10px;font-weight:700;letter-spacing:1.5px;color:var(--text3);text-transform:uppercase;min-width:52px;text-align:center">Belt</div>'
@@ -16224,6 +16251,483 @@ function _cdmOpenFromNotif(){
 // in pattern as rStuAttList; lives in the rSub() registry. The
 // segmented toggle lets the viewer switch between Competing and
 // Supporting without going back to the event card.
+// ══ Challenge Day lot 3 — results, Share my fight, the Wall card, fight records ═══
+// Contract: supabase/199_challenge_results.sql.
+//   challenge_results(p_event) -> {event_id, date, closed_at, fights:[{fight_id,
+//     winner_entry, winner ('a'|'b'|null), method, detail}]}: staff always, members
+//     only once the day is closed (fights [] before).
+//   challenge_set_result(p_fight, p_winner_entry, p_method, p_detail),
+//   challenge_close_day(p_event): staff. member_fight_add(p_student, p_fight_date,
+//   p_competition, p_opponent_name, p_result, p_method), member_fight_remove(p_id).
+//   fight_record(p_student) -> null (not visible) or {student_id, prog, can_edit,
+//     wins, losses, draws, total, challenge:[{fight_id, event_id, date, event_title,
+//     result, method, detail, opponent}], other:[{id, date, competition, opponent,
+//     result, method}]}. Visibility is the database's: a kid's record only reaches
+//     their guardians, themselves and staff.
+//   challenge_results_feed() -> rows {id, event_id, title, event_date, unit_ids,
+//     unit_names, published_at, fights:[{fight_id, billing, start_time, a_name,
+//     b_name, a_student_id, b_student_id, a_gym, b_gym, winner, method, detail}]}:
+//     adult fights only (kids never reach the Wall).
+// Cache: S.cdRes[eventDbId] = {data, loading, err, p}; S.fr[studentDbId] likewise.
+const _CR_METHOD={submission:'Submission',points:'Points',decision:'Decision',draw:'Draw'};
+function _crLoad(evDbId,force){
+  if(!evDbId)return Promise.resolve(null);
+  S.cdRes=S.cdRes||{};
+  const c=S.cdRes[evDbId]||(S.cdRes[evDbId]={data:null,loading:false,err:false,p:null});
+  if(c.loading)return c.p;
+  if(!force&&(c.data||c.err))return Promise.resolve(c.data);
+  const cli=initSupabase();
+  if(!cli){c.err=true;return Promise.resolve(null);}
+  c.loading=true;c.err=false;
+  c.p=Promise.resolve(cli.rpc('challenge_results',{p_event:evDbId})).then(r=>{
+    c.loading=false;
+    if(r&&!r.error&&r.data&&typeof r.data==='object')c.data=r.data;
+    else{console.warn('[mybjj] challenge_results:',r&&r.error);if(!c.data)c.err=true;}
+    render();return c.data;
+  },e=>{c.loading=false;console.warn('[mybjj] challenge_results:',e);if(!c.data)c.err=true;render();return c.data;});
+  return c.p;
+}
+function _crData(evDbId){const c=S.cdRes&&S.cdRes[evDbId];return (c&&c.data)||null;}
+function _crOf(evDbId,fightId){const d=_crData(evDbId);return (d&&Array.isArray(d.fights)&&d.fights.find(x=>x&&x.fight_id===fightId))||null;}
+function _crClosed(evDbId){const d=_crData(evDbId);return !!(d&&d.closed_at);}
+// The day has come (Sydney date of the device: the RPC re-checks on its clock).
+function _crDayReached(iso){return !!iso&&String(iso).slice(0,10)<=dk(TODAY);}
+// 'won' line pieces: "Submission · Armbar"
+function _crHow(r){return [_CR_METHOD[r.method]||'',r.detail||''].filter(Boolean).join(' · ');}
+// The result tag (r4 / r7): WIN blue, LOSS red, DRAW grey
+function _crTag(outcome){
+  if(outcome==='win')return _cdTag('WIN','blue');
+  if(outcome==='loss')return _cdTag('LOSS','red');
+  return _cdTag('DRAW','grey');
+}
+// Show the database's message for our own check_violation refusals; else the usual.
+function _crErr(e){
+  const m=e&&e.message?String(e.message):'';
+  if(e&&e.code==='23514'&&m&&!/constraint/i.test(m))return m;
+  return friendlyMutationError(e);
+}
+// "Noah K." from "Noah Kim"; a kid's name already is.
+function _crShort(name){const p=String(name||'').trim().split(/\s+/).filter(Boolean);return p.length>1?p[0]+' '+p[p.length-1][0].toUpperCase()+'.':(p[0]||'');}
+
+// ── staff: the fight card tab (r1–r3) ────────────────────────────────────────
+// The line under a confirmed fight once the day has come.
+function _crStaffLine(b,f){
+  const ev=b&&b.event;
+  if(!ev||f.status!=='confirmed'||!_crDayReached(ev.date))return '';
+  const r=_crOf(ev.id,f.fight_id);
+  let txt,btn;
+  if(r){
+    const w=r.winner_entry?_cdEntry(b,r.winner_entry):null;
+    txt='<span style="font-size:12px;color:var(--text2)">'+escHtml(r.method==='draw'?'Draw':[(w?_cdFirst(w.name):'')+' won',_crHow(r)].filter(Boolean).join(' · '))+'</span>';
+    btn='<button class="ev-more" style="font-size:12px" data-fid="'+escAttr(f.fight_id)+'" onclick="event.stopPropagation();openCdResult(this.dataset.fid)">Edit</button>';
+  }else{
+    txt='<span style="font-size:12px;color:var(--text3)">No result yet</span>';
+    btn='<button class="bsm" data-fid="'+escAttr(f.fight_id)+'" onclick="event.stopPropagation();openCdResult(this.dataset.fid)">Add result</button>';
+  }
+  return '<div style="padding:0 14px 12px 66px;margin-top:-4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+txt+btn+'</div>';
+}
+// For _cdSideLine: 'win' | 'loss' | 'draw' | null for this entry
+function _crSideRes(b,f,entryId){
+  const ev=b&&b.event;if(!ev||f.status!=='confirmed')return null;
+  const r=_crOf(ev.id,f.fight_id);if(!r)return null;
+  if(r.method==='draw')return 'draw';
+  return r.winner_entry===entryId?'win':'loss';
+}
+// {total, done} over the confirmed fights; null before the day.
+function _crStaffCounts(b){
+  const ev=b&&b.event;if(!ev||!_crDayReached(ev.date))return null;
+  const conf=(b.fights||[]).filter(f=>f&&f.status==='confirmed');
+  return {total:conf.length,done:conf.filter(f=>!!_crOf(ev.id,f.fight_id)).length};
+}
+function _crStaffIntro(b){
+  const n=_crStaffCounts(b);if(!n||!n.total)return '';
+  const t=_crClosed(b.event.id)?'Day closed. Results are posted; editing one updates everything.'
+    :(n.done===n.total?'All '+n.total+' results in.':n.done+' of '+n.total+' results in. Close the day when they\'re all in.');
+  return '<div style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:14px">'+escHtml(t)+'</div>';
+}
+function _crStaffFoot(b){
+  const n=_crStaffCounts(b);
+  if(!n||!n.total||_crClosed(b.event.id))return '';
+  const ok=n.done===n.total&&!S.cdBusy;
+  return '<button class="bblue" style="flex:1'+(ok?'':';opacity:.45')+'" onclick="openCdClose()"'+(ok?'':' disabled')+'>Close the day</button>';
+}
+function openCdResult(fid){
+  const b=S.cd&&_cdBoardOf(S.cd.ev);if(!b)return;
+  const f=(b.fights||[]).find(x=>x&&x.fight_id===fid);if(!f||f.status!=='confirmed')return;
+  const r=_crOf(b.event.id,fid);
+  S.cdSheet={kind:'result',fight:fid,win:r&&r.winner_entry||null,method:r?r.method:null,detail:r&&r.detail||'',busy:false};
+  render();
+}
+function _crPickWin(en){const sh=S.cdSheet;if(!sh||sh.kind!=='result')return;_crKeepDetail();sh.win=en;if(sh.method==='draw')sh.method=null;render();}
+function _crPickMethod(m){const sh=S.cdSheet;if(!sh||sh.kind!=='result')return;_crKeepDetail();sh.method=m;if(m==='draw')sh.win=null;render();}
+function _crKeepDetail(){const sh=S.cdSheet;const el=document.getElementById('cd-res-detail');if(sh&&el)sh.detail=el.value;}
+function _cdResultHtml(){
+  const sh=S.cdSheet;const b=_cdBoardOf(S.cd.ev);
+  const f=b&&(b.fights||[]).find(x=>x&&x.fight_id===sh.fight);if(!f)return '';
+  const a=_cdEntry(b,f.entry_a),bb2=_cdEntry(b,f.entry_b);
+  const pick=en=>{
+    if(!en)return '';
+    const on=sh.win===en.entry_id;
+    return '<button data-en="'+escAttr(en.entry_id)+'" onclick="_crPickWin(this.dataset.en)" style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:10px;border-radius:10px;cursor:pointer;font-family:inherit;font-size:14px;color:var(--text);'
+      +(on?'border:2px solid var(--blue);background:var(--input-bg)':'border:1px solid var(--border);background:var(--card)')+'">'
+      +_cdAv(en,28)+'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(_cdFirst(en.name))+'</span></button>';
+  };
+  const seg=Object.keys(_CR_METHOD).map(k=>'<div class="rseg '+(sh.method===k?'active':'')+'" data-m="'+k+'" onclick="_crPickMethod(this.dataset.m)">'+_CR_METHOD[k]+'</div>').join('');
+  const lbl={submission:['Submission','Optional, e.g. Armbar'],points:['Score','Optional, e.g. 6 to 2'],decision:['Detail','Optional']}[sh.method];
+  const ok=!!sh.method&&(sh.method==='draw'||!!sh.win)&&!sh.busy;
+  return _cdSheetTitle('Result · '+_crShort(a&&a.name)+' vs '+_crShort(bb2&&bb2.name),14)
+    +'<div class="ev-stat-k">Who won</div>'
+    +'<div style="display:flex;gap:10px;margin:6px 0 14px">'+pick(a)+pick(bb2)+'</div>'
+    +'<div class="ev-stat-k">How</div>'
+    +'<div class="rsw" style="margin:6px 0 14px">'+seg+'</div>'
+    +(lbl?'<div class="ef"><div class="erow"><div class="elbl">'+lbl[0]+'</div><input id="cd-res-detail" class="einput" maxlength="60" placeholder="'+escAttr(lbl[1])+'" value="'+escAttr(sh.detail||'')+'"></div></div>':'')
+    +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1'+(ok?'':';opacity:.45')+'" onclick="cdSaveResult()"'+(ok?'':' disabled')+'>'+(sh.busy?'Saving…':'Save result')+'</button>');
+}
+async function cdSaveResult(){
+  const sh=S.cdSheet;const cd=S.cd;if(!sh||sh.kind!=='result'||sh.busy||!cd)return;
+  _crKeepDetail();
+  if(!sh.method||(sh.method!=='draw'&&!sh.win))return;
+  const cli=initSupabase();if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  sh.busy=true;render();
+  let r;
+  try{r=await cli.rpc('challenge_set_result',{p_fight:sh.fight,p_winner_entry:sh.method==='draw'?null:sh.win,p_method:sh.method,p_detail:sh.method==='draw'?null:(String(sh.detail||'').trim()||null)});}catch(e){r={error:e};}
+  if(S.cdSheet===sh)sh.busy=false;
+  if(!r||r.error){console.warn('[mybjj] challenge_set_result:',r&&r.error);showSaveToast2(_crErr(r&&r.error),'error');render();return;}
+  if(S.cdSheet===sh)S.cdSheet=null;
+  await _crLoad(cd.ev,true);
+  render();showSaveToast2('Result saved.');
+}
+function openCdClose(){
+  const b=S.cd&&_cdBoardOf(S.cd.ev);const n=b&&_crStaffCounts(b);
+  if(!n||!n.total||n.done!==n.total||_crClosed(b.event.id))return;
+  S.cdSheet={kind:'close',busy:false};render();
+}
+function _cdCloseHtml(){
+  const sh=S.cdSheet;
+  return _cdSheetTitle('Close the day?',6)
+    +'<div style="font-size:14px;color:var(--text2);line-height:1.5;margin-bottom:4px">Posts the adult results to the Wall and tells every fighter their result. Kids\' results go to their parents only. Each result goes on the fighter\'s record.</div>'
+    +_cdSheetBtns('Cancel','<button class="bblue" style="flex:1" onclick="cdCloseDay()"'+(sh.busy?' disabled':'')+'>'+(sh.busy?'Posting…':'Close and post')+'</button>');
+}
+async function cdCloseDay(){
+  const sh=S.cdSheet;const cd=S.cd;if(!sh||sh.kind!=='close'||sh.busy||!cd)return;
+  const cli=initSupabase();if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  sh.busy=true;render();
+  let r;
+  try{r=await cli.rpc('challenge_close_day',{p_event:cd.ev});}catch(e){r={error:e};}
+  if(S.cdSheet===sh)sh.busy=false;
+  if(!r||r.error){console.warn('[mybjj] challenge_close_day:',r&&r.error);showSaveToast2(_crErr(r&&r.error),'error');render();return;}
+  if(S.cdSheet===sh)S.cdSheet=null;
+  await _crLoad(cd.ev,true);
+  _cdmLoad(cd.ev,true);
+  delete CR_WALL.chall;   // the Wall card refetches
+  render();showSaveToast2('Day closed. Results posted.');
+}
+
+// ── members: the event card after the day (r4) ───────────────────────────────
+// The person's fight result: {outcome, r} | null
+function _cdmResultOf(evId,p){
+  const f=p&&p.fight;if(!f||!p.entry_id)return null;
+  const d=_cdmData(evId);const res=d&&d.res;
+  if(!res||!res.closed_at||!Array.isArray(res.fights))return null;
+  const r=res.fights.find(x=>x&&x.fight_id===f.fight_id);if(!r)return null;
+  return {outcome:r.method==='draw'?'draw':(r.winner_entry===p.entry_id?'win':'loss'),r};
+}
+function _cdmResultText(p,o){
+  const who=_cdmIsSelf(p)?'You':_cdmName(p);
+  if(o.outcome==='draw')return 'Draw'+(o.r.detail?' · '+o.r.detail:'');
+  return who+(o.outcome==='win'?' won':' lost')+' by '+String(o.r.method||'')+(o.r.detail?' · '+o.r.detail:'');
+}
+// A confirmed person once the day has come: the result, or "after the day".
+function _cdmAfterDay(evId,p){
+  const f=p.fight;
+  const o=_cdmResultOf(evId,p);
+  if(!o){
+    return '<div class="ev-part">'+_cdmHead(p)+_cdmLine('Results will be posted after the day.')+(f?_cdmCompact(p,f):'')+'</div>';
+  }
+  return '<div class="ev-part">'+_cdmHead(p,_crTag(o.outcome))+_cdmLine(_cdmResultText(p,o))+(f?_cdmCompact(p,f):'')
+    +'<div class="ev-acts"><button class="ev-btn is-comp" data-ev="'+escAttr(evId)+'" data-sid="'+escAttr(p.student_id)+'" onclick="event.stopPropagation();openFightShare(this.dataset.ev,this.dataset.sid)">Share my fight</button></div></div>';
+}
+// "Results · N fights" (r4), opening the fight card page with results.
+function _cdmResultsStat(evId){
+  const d=_cdmData(evId);const n=(d&&d.card||[]).length;
+  return '<div class="ev-part"><div class="ev-stats"><button class="ev-stat ev-grp" style="display:block" data-ev="'+escAttr(evId)+'" onclick="event.stopPropagation();openCdmCard(this.dataset.ev)">'
+    +'<div class="ev-stat-k">Results · '+n+(n===1?' fight':' fights')+'</div>'
+    +'<div style="font-size:13px;color:var(--blue)">See all results</div></button></div></div>';
+}
+// One line under a row of the member fight card page once the day is closed.
+function _cdmCardResult(evId,f){
+  const d=_cdmData(evId);const res=d&&d.res;
+  if(!res||!res.closed_at)return '';
+  const r=(res.fights||[]).find(x=>x&&x.fight_id===f.fight_id);if(!r)return '';
+  const w=r.winner==='a'?f.a_name:r.winner==='b'?f.b_name:'';
+  const txt=r.method==='draw'?'Draw':[_cdFirst(w)+' won',_crHow(r)].filter(Boolean).join(' · ');
+  return '<div style="padding:0 14px 12px;margin-top:-4px;text-align:center;font-size:12px;color:var(--text2)'+(f.is_mine?';background:var(--input-bg)':'')+'">'+escHtml(txt)+'</div>';
+}
+
+// ── Share my fight (r5, i3): the v665 share path, a 1080×1350 image ──────────
+// No photos. A kid (a parent sharing) is first name and initial; the opponent's
+// name is the one challenge_my_status gives (a kid there is already short).
+async function openFightShare(evId,sid){
+  if(!evId||!sid||!S.loggedIn)return;
+  const p=_cdmPerson(evId,sid);const o=p&&_cdmResultOf(evId,p);
+  if(!p||!o||!p.fight)return;
+  const tok={};
+  S.cardShare={tok,ev:evId,title:'Share my fight',alt:'Fight image',name:'',file:null,url:null,err:''};render();
+  try{
+    const cli=initSupabase();if(!cli)throw new Error('offline');
+    const rr=await cli.rpc('fight_record',{p_student:sid});
+    if(rr&&rr.error)throw rr.error;
+    const rec=rr&&rr.data;
+    const e=_cdEvent(evId);
+    const s=_cdmLocal(p);
+    const kid=p.prog==='kids'||(s&&s.prog==='kids');
+    const fo=p.fight.opponent||{};
+    const myName=kid?_crShort(s&&s.name||_cdmName(p)):String(s&&s.name||_cdmName(p));
+    const units=((e&&e.unitDbIds)||[]).map(u=>{const x=UNITS.find(y=>y&&y._dbId===u);return x&&x.name;}).filter(Boolean);
+    const d={
+      brand:('MYBJJ'+(units[0]?' · '+units[0]:'')).toUpperCase(),
+      date:(e&&e._dateIso?_dowDM(e._dateIso):'').toUpperCase(),
+      word:o.outcome==='win'?'WIN':o.outcome==='loss'?'LOSS':'DRAW',
+      how:(o.outcome==='draw'?(o.r.detail||''):('BY '+String(o.r.method||'')+(o.r.detail?' · '+o.r.detail:''))).toUpperCase(),
+      me:{name:myName.toUpperCase(),gym:String(_cdmGym(s)||'').toUpperCase(),belt:s&&s.belt?beltSVG(s.belt,Number(s.deg)||0,kid?'kids':'adult',150):null},
+      op:{name:String(fo.name||'').toUpperCase(),gym:String(fo.gym||'').toUpperCase(),belt:fo.belt?beltSVG(fo.belt,Number(fo.degree)||0,fo.prog==='kids'?'kids':'adult',150):null},
+      rec:rec&&rec.total>0?[rec.wins|0,rec.losses|0,rec.draws|0]:null,
+      foot:('MYBJJ CHALLENGE DAY'+(units.length?' · '+units.join(' VS '):'')).toUpperCase(),
+      file:'myBJJ-my-fight-'+((e&&e._dateIso)||dk(TODAY))+'.png'
+    };
+    const blob=await _fightShareRender(d);
+    if(!S.cardShare||S.cardShare.tok!==tok)return;
+    S.cardShare.name=d.file;
+    S.cardShare.file=new File([blob],d.file,{type:'image/png'});
+    S.cardShare.url=URL.createObjectURL(blob);
+  }catch(err){
+    console.warn('[mybjj] fight image:',err);
+    if(S.cardShare&&S.cardShare.tok===tok)S.cardShare.err='Couldn\'t make the image.';
+  }
+  render();
+}
+function _fightShareDraw(ctx,d,logo,belts){
+  const P=_LB_SHARE_PAL,W=1080,H=1350,X=80,R=W-80,CW=R-X;
+  const BC='"Barlow Condensed",sans-serif',BN='"Bebas Neue",sans-serif';
+  ctx.textBaseline='alphabetic';
+  ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=P.blue;ctx.fillRect(0,0,W,12);
+  // top row (i1's): logo + MYBJJ · GYM, the date on the right
+  const LG=78,ly=56;
+  ctx.save();ctx.shadowColor=P.shadow;ctx.shadowBlur=18;ctx.shadowOffsetY=4;
+  ctx.beginPath();ctx.arc(X+LG/2,ly+LG/2,LG/2,0,Math.PI*2);ctx.fillStyle=P.card;ctx.fill();ctx.restore();
+  ctx.save();ctx.beginPath();ctx.arc(X+LG/2,ly+LG/2,LG/2,0,Math.PI*2);ctx.clip();if(logo)ctx.drawImage(logo,X,ly,LG,LG);ctx.restore();
+  const hy=ly+LG/2+10;
+  ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;
+  const dw=d.date?_lbShareSpaced(ctx,d.date,R,hy,3,'right'):0;
+  let us=28;ctx.font='700 '+us+'px '+BC;
+  while(us>18&&[...d.brand].reduce((a,ch)=>a+ctx.measureText(ch).width+5,0)>CW-LG-20-dw-24){us-=1;ctx.font='700 '+us+'px '+BC;}
+  ctx.fillStyle=P.text2;_lbShareSpaced(ctx,d.brand,X+LG+20,hy,5,'left');
+  // CHALLENGE DAY / WIN / BY SUBMISSION · REAR NAKED CHOKE
+  ctx.font='700 30px '+BC;ctx.fillStyle=P.blue;_lbShareSpaced(ctx,'CHALLENGE DAY',X,226,8,'left');
+  ctx.font='220px '+BN;ctx.fillStyle=P.text;ctx.textAlign='left';ctx.fillText(d.word,X-4,412);
+  let top=412;
+  if(d.how){ctx.fillStyle=P.blue;ctx.fillText(_lbShareFit(ctx,d.how,'700',44,26,BC,CW),X,top+62);top+=62;}
+  // the fight card: me VS opponent
+  top+=60;
+  const PX=40,h=300,half=(CW-2*PX-120)/2;
+  ctx.save();ctx.shadowColor=P.shadow;ctx.shadowBlur=24;ctx.shadowOffsetY=6;
+  _lbShareRR(ctx,X,top,CW,h,28);ctx.fillStyle=P.card;ctx.fill();ctx.restore();
+  const nb=top+104;
+  ctx.textAlign='left';ctx.fillStyle=P.text;ctx.fillText(_lbShareFit(ctx,d.me.name,'800',54,30,BC,half),X+PX,nb);
+  ctx.textAlign='right';ctx.fillStyle=P.text2;ctx.fillText(_lbShareFit(ctx,d.op.name,'800',54,30,BC,half),R-PX,nb);
+  ctx.font='80px '+BN;ctx.fillStyle=P.text3;ctx.textAlign='center';ctx.fillText('VS',W/2,nb+28);
+  ctx.fillStyle=P.text2;ctx.textAlign='left';
+  ctx.fillText(_lbShareFit(ctx,d.me.gym,'600',28,20,BC,half),X+PX,nb+50);
+  ctx.textAlign='right';ctx.fillText(_lbShareFit(ctx,d.op.gym,'600',28,20,BC,half),R-PX,nb+50);
+  const BW=150;
+  [[belts&&belts[0],X+PX],[belts&&belts[1],R-PX-BW]].forEach(([img,bx])=>{
+    if(!img)return;const bh=img.height*BW/img.width||28;
+    ctx.save();_lbShareRR(ctx,bx,nb+86,BW,bh,4);ctx.clip();ctx.drawImage(img,bx,nb+86,BW,bh);ctx.restore();
+  });
+  top+=h;
+  // RECORD
+  if(d.rec){
+    top+=36;const rh=170;
+    ctx.save();ctx.shadowColor=P.shadow;ctx.shadowBlur=18;ctx.shadowOffsetY=4;
+    _lbShareRR(ctx,X,top,CW,rh,22);ctx.fillStyle=P.card;ctx.fill();ctx.restore();
+    ctx.font='700 22px '+BC;ctx.fillStyle=P.text3;_lbShareSpaced(ctx,'RECORD',X+30,top+50,4,'left');
+    ctx.font='800 56px '+BC;ctx.fillStyle=P.text;ctx.textAlign='left';ctx.fillText(d.rec.join(' · '),X+30,top+112);
+    ctx.font='700 22px '+BC;ctx.fillStyle=P.text2;_lbShareSpaced(ctx,'WINS · LOSSES · DRAWS',X+30,top+148,2,'left');
+  }
+  // footer
+  let fs=24;ctx.font='700 '+fs+'px '+BC;
+  while([...d.foot].reduce((a,ch)=>a+ctx.measureText(ch).width+4,0)>CW&&fs>16){fs-=1;ctx.font='700 '+fs+'px '+BC;}
+  ctx.fillStyle=P.text3;_lbShareSpaced(ctx,d.foot,W/2,H-44,4,'center');
+}
+async function _fightShareRender(d){
+  await Promise.all(['600 28px "Barlow Condensed"','700 44px "Barlow Condensed"','800 54px "Barlow Condensed"','220px "Bebas Neue"']
+    .map(f=>document.fonts.load(f).catch(()=>null)));
+  const [logo,a,b]=await Promise.all([
+    new Promise(res=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>res(null);i.src='/logo.png';}),
+    d.me.belt?_lbShareSvgImg(d.me.belt):null,
+    d.op.belt?_lbShareSvgImg(d.op.belt):null]);
+  const cv=document.createElement('canvas');cv.width=1080;cv.height=1350;
+  _fightShareDraw(cv.getContext('2d'),d,logo,[a,b]);
+  return await new Promise((res,rej)=>cv.toBlob(x=>x?res(x):rej(new Error('toBlob failed')),'image/png'));
+}
+
+// ── the Wall card (r6): adults only, Oss on challenge_result_posts.id ─────────
+const CR_WALL={};            // _lbGet cache for challenge_results_feed
+function _crWallRows(curUnitDb,cutoff){
+  const E=_lbGet(CR_WALL,'chall',()=>_lbRpc('challenge_results_feed',{})
+    .catch(e=>{if(e&&(e.code==='PGRST202'||e.code==='42883'))return [];throw e;}));
+  return ((E&&E.data)||[]).filter(r=>r&&r.id&&Array.isArray(r.fights)&&r.fights.length
+      &&(!curUnitDb||(r.unit_ids||[]).includes(curUnitDb))&&r.published_at&&new Date(r.published_at)>=cutoff)
+    .map(r=>({kind:'challenge_results',key:r.id,r,date:r.published_at}));
+}
+function _crWallCard(item){
+  const r=item.r;
+  const host=(UNITS.find(u=>u&&u._dbId===(r.unit_ids||[])[0])||{}).name||(r.unit_names||[])[0]||'';
+  const sub=[r.event_date?_evLongDate(String(r.event_date).slice(0,10)):'',host].filter(Boolean).join(' · ');
+  const rows=r.fights.map((f,i)=>{
+    const draw=f.method==='draw';
+    const win=f.winner==='b'?f.b_name:f.a_name,lose=f.winner==='b'?f.a_name:f.b_name;
+    const l=draw?f.a_name:win,rt=draw?f.b_name:lose;
+    const tag=f.billing==='main'?_cdTag('MAIN EVENT','blue'):f.billing==='co_main'?_cdTag('CO-MAIN','blue'):'';
+    const how=draw?'Draw':[_cdFirst(win)+' by '+String(f.method||''),f.detail||''].filter(Boolean).join(' · ');
+    return '<div style="padding:10px 0;'+(i?'border-top:1px solid var(--border)':'')+'">'
+      +'<div style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
+        +'<span style="color:var(--text);font-weight:'+(draw?400:600)+'">'+escHtml(l||'')+'</span>'
+        +' <span style="font-family:\'Bebas Neue\',sans-serif;color:var(--text3)">VS</span> '
+        +'<span style="color:'+(draw?'var(--text)':'var(--text2)')+'">'+escHtml(rt||'')+'</span></div>'+tag+'</div>'
+      +'<div style="font-size:12px;color:var(--text2);margin-top:2px">'+escHtml(how)+'</div></div>';
+  }).join('');
+  return '<div class="card" style="margin-bottom:8px;padding:14px 16px">'
+    +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">'
+      +'<div style="width:36px;height:36px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center;flex-shrink:0;font-family:\'Bebas Neue\',sans-serif;font-size:16px">VS</div>'
+      +'<div style="min-width:0"><div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:17px;color:var(--text)">Challenge Day results</div>'
+      +'<div style="font-size:12px;color:var(--text3)">'+escHtml(sub)+'</div></div></div>'
+    +rows
+    +'<div style="display:flex;align-items:center;justify-content:space-between;border-top:0.5px solid var(--border);padding-top:8px;margin-top:2px">'
+      +_ossControlHtml(item.key,'challenge_results')
+      +(_cdEvent(r.event_id)?'<button class="ev-more" style="font-size:13px" data-ev="'+escAttr(r.event_id)+'" onclick="openCdmCard(this.dataset.ev)">See all results</button>':'')
+    +'</div></div>';
+}
+
+// ── fight record (r7–r9) ─────────────────────────────────────────────────────
+function _frLoad(sid,force){
+  if(!sid)return Promise.resolve(null);
+  S.fr=S.fr||{};
+  const c=S.fr[sid]||(S.fr[sid]={data:null,loading:false,err:false,p:null,done:false});
+  if(c.loading)return c.p;
+  if(!force&&c.done)return Promise.resolve(c.data);
+  const cli=initSupabase();
+  if(!cli){c.err=true;c.done=true;return Promise.resolve(null);}
+  c.loading=true;c.err=false;
+  c.p=Promise.resolve(cli.rpc('fight_record',{p_student:sid})).then(r=>{
+    c.loading=false;c.done=true;
+    if(r&&!r.error){c.data=(r.data&&typeof r.data==='object')?r.data:null;}
+    else{console.warn('[mybjj] fight_record:',r&&r.error);c.err=true;}
+    render();return c.data;
+  },e=>{c.loading=false;c.done=true;c.err=true;console.warn('[mybjj] fight_record:',e);render();return c.data;});
+  return c.p;
+}
+// The record or null; nothing at all until there is at least one fight.
+function _frOf(sid){_frLoad(sid,false);const c=S.fr&&S.fr[sid];const d=c&&c.data;return (d&&d.total>0)?d:null;}
+function _frDate(iso){
+  const d=_parseISODate(String(iso||'').slice(0,10));if(!d)return '';
+  return d.getDate()+' '+MS[d.getMonth()]+(d.getFullYear()!==TODAY.getFullYear()?' '+d.getFullYear():'');
+}
+function _frRow(x,i,kind,canEdit){
+  const how=kind==='challenge'
+    ?[_CR_METHOD[x.method]||'',x.detail||'',x.event_title||'Challenge Day'].filter(Boolean).join(' · ')
+    :[x.method==='other'?'':(_CR_METHOD[x.method]||''),x.opponent?(x.competition||''):''].filter(Boolean).join(' · ');
+  const vs=x.opponent?'vs '+x.opponent:(kind==='challenge'?'':x.competition||'');   // no opponent: the competition is the line
+  const tap=(kind==='other'&&canEdit)?' role="button" style="cursor:pointer" data-id="'+escAttr(x.id)+'" onclick="frRemoveAsk(this.dataset.id)"':'';
+  return '<div'+tap+'><div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;'+(i?'border-top:1px solid var(--border)':'')+'">'
+    +'<div style="width:34px;flex-shrink:0;padding-top:1px">'+_crTag(x.result)+'</div>'
+    +'<div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text)">'+escHtml(vs)+'</div>'
+    +'<div style="font-size:12px;color:var(--text2)">'+escHtml(how)+'</div></div>'
+    +'<div style="font-size:12px;color:var(--text3);flex-shrink:0">'+escHtml(_frDate(x.date))+'</div></div></div>';
+}
+// The card. opts.add: show "Add a fight" (Progress, when the viewer may edit).
+function _frCardHtml(sid,opts){
+  opts=opts||{};
+  // Own Progress (or a parent's view of their child): no fights yet but the viewer may
+  // add one -> a compact row. Profiles (no opts.add) still show nothing until a fight.
+  if(opts.add&&sid){
+    _frLoad(sid,false);
+    const c0=S.fr&&S.fr[sid],z=c0&&c0.data;
+    if(z&&!(z.total>0)&&z.can_edit)return '<div class="card" style="margin-top:12px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px">'
+      +'<div class="ev-stat-k" style="margin:0">Fight record</div>'
+      +'<button class="ev-more" data-sid="'+escAttr(sid)+'" onclick="openFrAdd(this.dataset.sid)">Add a fight</button></div>';
+  }
+  const d=sid?_frOf(sid):null;if(!d)return '';
+  const canEdit=!!d.can_edit;
+  const num=(n,l)=>'<div style="flex:1"><div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:28px;color:var(--text);line-height:1.1">'+(n|0)+'</div><div class="ev-stat-k" style="margin:2px 0 0">'+l+'</div></div>';
+  const ch=Array.isArray(d.challenge)?d.challenge:[],ot=Array.isArray(d.other)?d.other:[];
+  return '<div class="card" style="margin-top:12px;padding:14px 16px">'
+    +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><div class="ev-stat-k" style="margin:0">Fight record</div>'
+      +((opts.add&&canEdit)?'<button class="ev-more" data-sid="'+escAttr(sid)+'" onclick="openFrAdd(this.dataset.sid)">Add a fight</button>':'')+'</div>'
+    +'<div style="display:flex;gap:10px;margin:10px 0 6px">'+num(d.wins,'Wins')+num(d.losses,'Losses')+num(d.draws,'Draws')+'</div>'
+    +(ch.length?'<div class="slbl" style="margin-top:12px">Challenge Day</div>'+ch.map((x,i)=>_frRow(x,i,'challenge',canEdit)).join(''):'')
+    +(ot.length?'<div class="slbl" style="margin-top:12px">Other competitions</div>'+ot.map((x,i)=>_frRow(x,i,'other',canEdit)).join(''):'')
+    +'<div style="font-size:12px;color:var(--text3);line-height:1.5;margin-top:10px">Challenge Day results are entered by coaches. Other competitions are added by '+(canEdit?'you':'the member')+' and shown apart; they count in the totals.</div>'
+  +'</div>';
+}
+// r9: the line in a profile's header card
+function _frLine(sid){
+  const d=sid?_frOf(sid):null;if(!d)return '';
+  return '<div style="font-size:13px;color:var(--text2);margin-top:10px">Fight record <b style="color:var(--text)">'+(d.wins|0)+' · '+(d.losses|0)+' · '+(d.draws|0)+'</b></div>';
+}
+// r8: Add a fight
+function openFrAdd(sid){if(!sid)return;S.frAdd={sid,res:null,method:null,busy:false};render();setTimeout(()=>{const el=document.getElementById('fr-comp');if(el)el.focus();},20);}
+function closeFrAdd(){if(S.frAdd&&S.frAdd.busy)return;S.frAdd=null;render();}
+function _frKeep(){const m=S.frAdd;if(!m)return;['comp','date','opp'].forEach(k=>{const el=document.getElementById('fr-'+k);if(el)m[k]=el.value;});}
+function frPick(k,v){const m=S.frAdd;if(!m)return;_frKeep();m[k]=v;render();}
+function rFrAddSheet(){
+  const m=S.frAdd;if(!m)return '';
+  const seg=(k,vals)=>'<div class="rsw" style="margin:6px 0 12px">'+vals.map(([v,l])=>'<div class="rseg '+(m[k]===v?'active':'')+'" data-v="'+v+'" onclick="frPick(\''+k+'\',this.dataset.v)">'+l+'</div>').join('')+'</div>';
+  const ok=!m.busy&&!!m.res&&!!m.method;
+  return '<div class="cov cov-center cov-w380" onclick="closeFrAdd()" style="align-items:center;z-index:310"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:4px">Add a fight</div>'
+    +'<div style="font-size:13px;color:var(--text2);margin-bottom:12px">A fight from another competition.</div>'
+    +'<div class="ef">'
+      +'<div class="erow"><div class="elbl">Competition</div><input id="fr-comp" class="einput" maxlength="80" value="'+escAttr(m.comp||'')+'"></div>'
+      +'<div class="erow"><div class="elbl">Date</div><input id="fr-date" class="einput" type="date" max="'+escAttr(dk(TODAY))+'" value="'+escAttr(m.date||'')+'"></div>'
+      +'<div class="erow"><div class="elbl">Opponent</div><input id="fr-opp" class="einput" maxlength="60" placeholder="Optional" value="'+escAttr(m.opp||'')+'"></div>'
+    +'</div>'
+    +'<div class="ev-stat-k" style="margin-top:12px">Result</div>'
+    +seg('res',[['win','Win'],['loss','Loss'],['draw','Draw']])
+    +seg('method',[['submission','Submission'],['points','Points'],['decision','Decision']])
+    +'<div style="display:flex;gap:10px;margin-top:6px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeFrAdd()"'+(m.busy?' disabled':'')+'>Cancel</button>'
+    +'<button class="bblue" style="flex:1'+(ok?'':';opacity:.45')+'" onclick="frAddSave()"'+(ok?'':' disabled')+'>'+(m.busy?'Adding…':'Add fight')+'</button></div>'
+  +'</div></div>';
+}
+async function frAddSave(){
+  const m=S.frAdd;if(!m||m.busy)return;
+  _frKeep();
+  const comp=String(m.comp||'').trim(),date=String(m.date||'').trim(),opp=String(m.opp||'').trim();
+  if(!comp){showSaveToast2('Add the competition.','error');return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>dk(TODAY)){showSaveToast2('Pick the date of the fight.','error');return;}
+  if(!m.res||!m.method)return;
+  const cli=initSupabase();if(!cli){showSaveToast2('Connection issue. Please try again.','error');return;}
+  m.busy=true;render();
+  let r;
+  try{r=await cli.rpc('member_fight_add',{p_student:m.sid,p_fight_date:date,p_competition:comp,p_opponent_name:opp||null,p_result:m.res,p_method:m.method});}catch(e){r={error:e};}
+  m.busy=false;
+  if(!r||r.error){console.warn('[mybjj] member_fight_add:',r&&r.error);showSaveToast2(_crErr(r&&r.error),'error');render();return;}
+  S.frAdd=null;
+  await _frLoad(m.sid,true);
+  render();showSaveToast2('Fight added.');
+}
+function frRemoveAsk(id){
+  if(!id)return;
+  S.confirm={title:'Remove this fight?',message:'It comes off the record and the totals.',dangerLabel:'Remove',onConfirm:async()=>{
+    const cli=initSupabase();if(!cli)throw new Error('offline');
+    const r=await cli.rpc('member_fight_remove',{p_id:id});
+    if(r&&r.error){showSaveToast2(_crErr(r.error),'error');return;}
+    Object.keys(S.fr||{}).forEach(k=>{const c=S.fr[k];if(c&&c.data&&(c.data.other||[]).some(x=>x&&x.id===id))_frLoad(k,true);});
+  }};
+  render();
+}
+
 // ══ Events lot 1 — share the fight card (mocks a1, a2, i1, i2) ═════════════════
 // One function for the member fight card page (2C) and the staff Matchmaking page
 // (2B): openCardShare(eventDbId). Its data is challenge_fight_card (191:657; fields
@@ -16418,8 +16922,8 @@ function rCardShareSheet(){
   const m=S.cardShare;if(!m)return '';
   const ready=!!(m.file&&m.url);
   return '<div class="cov cov-center cov-w380" onclick="closeCardShare()" style="align-items:center;z-index:320"><div class="csheet" onclick="event.stopPropagation()" style="border-radius:16px;max-width:380px;width:calc(100% - 32px);margin:0 16px;padding:22px;max-height:calc(100% - 32px);overflow-y:auto">'
-    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">Share the fight card</div>'
-    +(ready?'<img class="lbsh-prev" src="'+escAttr(m.url)+'" alt="Fight card image">':'<div class="lbsh-wait">'+escHtml(m.err||'Making the image…')+'</div>')
+    +'<div style="font-family:\'Barlow Condensed\',sans-serif;font-weight:700;font-size:18px;color:var(--text);margin-bottom:6px">'+escHtml(m.title||'Share the fight card')+'</div>'
+    +(ready?'<img class="lbsh-prev" src="'+escAttr(m.url)+'" alt="'+escAttr(m.alt||'Fight card image')+'">':'<div class="lbsh-wait">'+escHtml(m.err||'Making the image…')+'</div>')
     +'<div style="display:flex;gap:10px;margin-top:16px"><button class="bsm" style="flex:1;padding:11px;font-size:14px;border-radius:10px" onclick="closeCardShare()">Close</button>'
     +'<button class="bblue" style="flex:1" onclick="cardShareImage()"'+(ready?'':' disabled')+'>Share image</button></div>'
   +'</div></div>';
@@ -18526,7 +19030,7 @@ function rCEdit(){
 const GLASS_NAV=true;
 const TABS=[{id:'class',label:'Classes',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`},{id:'progress',label:'Progress',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`},{id:'community',label:'Community',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`},{id:'schedule',label:'Programme',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`},{id:'admin',label:'Manage',icon:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`}];
 
-function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}${S.cdmCard?rCdmCardPage():''}${S.cdmSheet?rCdmSheet():''}${S.cardShare?rCardShareSheet():''}${S.evAdd?rEvAddSheet():''}${S.evView?rEvViewer():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
+function rApp(){const views={class:rClass,progress:rProgress,community:rMembers,schedule:rSchedule,admin:rAdmin};const me=S.me;const isA=isStaffOrOwner();const isP=me.role==='parent';const _selfActive=(typeof activeProfileIsSelf==='function')?activeProfileIsSelf():true;const _showAdmin=isA&&_selfActive;const vt=TABS.filter(t=>{if(t.id==='admin')return _showAdmin;return true;});if(!_showAdmin&&S.tab==='admin')S.tab='class';const ur=UNREAD_COUNT|0;const urLbl=ur>99?'99+':String(ur);const au=UNITS.filter(u=>u.active);const unitEl=(au.length>1&&(S.tab==='class'||S.tab==='schedule'||S.tab==='admin'||S.tab==='community'||S.tab==='progress'))?`<span style="display:inline-flex;align-items:center;gap:3px;color:var(--text3)"><select onchange="pickUnit(this.value)" aria-label="Gym" style="appearance:none;-webkit-appearance:none;background:none;border:none;outline:none;font-family:'Barlow Condensed',sans-serif;font-size:10px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);cursor:pointer;padding:0;margin-top:0">${au.map(u=>`<option value="${escHtml(u.name)}" ${u.name===S.unit?'selected':''}>${escHtml(u.name)}, ${escHtml(u.country)}</option>`).join('')}</select><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg></span>`:`<div class="acad">${S.unit}</div>`;const _dtTitle=(TABS.find(t=>t.id===S.tab)||{}).label||'';let _dtSub='';const _hdrDt='<div class="hdr-dt"><div class="hdr-dt-t">'+escHtml(_dtTitle)+'</div>'+(_dtSub?'<div class="hdr-dt-s">'+escHtml(_dtSub)+'</div>':'')+'</div>';return `${_swUpdateBannerShown?`<div class="update-strip">App update available <button class="us-btn" onclick="applySwUpdate()">Refresh</button></div>`:''}${(typeof navigator!=='undefined'&&navigator.onLine===false)?`<div class="offline-strip">Offline — your actions will sync when back online</div>`:''}${rPanel()}${rParentProfileArea()}${rInbox()}${rEditCounts()}${rPrivateSheet()}${S.contactLogFor?rContactLogSheet():''}${S.qrFor?rTrialQRSheet():''}${rCropModal()}${rWebcamSheet()}${rAddStaffModal()}${rRemoveStaffConfirm()}${rShareFallback()}${rEmailEditModal()}${rChangeEmailModal()}${rPromoteModal()}${rFeedbackModal()}${rStaffNoteModal()}${rClassAddStudentModal()}${rMarkPSheet()}${rPCInfoSheet()}${rPostComposer()}${rJnyDeclareSheet()}${S.attMove?rAttMoveSheet():''}${S.socialPost?rSocialPostSheet():''}${S.lbEdit?rLbEditPage():''}${S.lbActivate?rLbActivateSheet():''}${S.lbReview?rLbReviewPage():''}${S.lbPublish?rLbPublishSheet():''}${S.lbShare?rLbShareSheet():''}${S.champShare?rChampShareSheet():''}${_checkinMaybeOpen()}${S.checkin?rCheckinSheet():''}${S.lbPosts?rLbPostsModal():''}${S.refLink?rTrialRefLinkSheet():''}${S.bdayWeekShare?rBdayWeekShareSheet():''}${rConfirmModal()}${S.cdel?rCDel():''}${S.cend?rCEnd():''}${S.cardEx?rCardExSheet():''}${S.clsChal?rClassChallengeSheet():''}${S.closeDay?rCloseDaySheet():''}${S.oneoff?rOneoffSheet():''}${S.waiverDoc?rWaiverDocView():''}${rParentPicker()}${rGuardianSheet()}${rAddKidModal()}${rConvertKidModal()}${rRescheduleModal()}${rTrialTypeSwitchModal()}${rWaiverSheet()}${rEditMeModal()}${rBugReportModal()}${rCycleSetupModal()}${rSocialEditorModal()}${rSocialMoreSheet()}${rOssListModal()}${rEvWhoModal()}${rPhotoMenu()}${rPhotoLightbox()}${S.editJny?rJnyEditor():''}${(!S.cdel&&((S.editCls!==null&&S.editCls!==undefined)||S.addCls))?rCEdit():''}${(S.editEv||S.addEv)?rEEdit():''}${(S.evGymDlg&&(S.editEv||S.addEv))?rEvGymDlg():''}${S.cd?rCdPage():''}${S.cdSheet?rCdSheet():''}${S.cdmCard?rCdmCardPage():''}${S.cdmSheet?rCdmSheet():''}${S.cardShare?rCardShareSheet():''}${S.frAdd?rFrAddSheet():''}${S.evAdd?rEvAddSheet():''}${S.evView?rEvViewer():''}<div class="header">${_hdrDt}<div class="hdr-l"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:38px;height:38px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div><div class="hdr-r">${queueCount()>0?`<button class="qb" onclick="drainAttendanceQueue()" title="Tap to retry sync">Pending sync · ${queueCount()}</button>`:''}<div class="hbell" onclick="openInbox()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>${ur>0?`<div class="bell-badge">${urLbl}</div>`:''}</div><div class="hdr-me" onclick="openProfileArea('me')" style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div></div></div>${rParentKidSwitcher()}<div class="content${GLASS_NAV?' glass-pad':''}">${rPasswordSuggest()}${(views[S.tab]||rClass)()}${S._unitSwitching?`<div class="unit-switch-ov"><svg class="mybjj-ptr-spinner" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="42 16"/></svg><div style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.5px;color:var(--text3)">Switching unit…</div></div>`:''}</div><div class="bnav${GLASS_NAV?' glass':''}"><div class="rail-brand"><img src="/logo.png" alt="MyBJJ" onclick="setTab('class')" style="width:32px;height:32px;object-fit:contain;border-radius:50%;cursor:pointer"/>${unitEl}</div>${vt.map(t=>`<button class="nbtn ${S.tab===t.id?'active':''}" onclick="setTab('${t.id}')">${t.icon}<span class="nlbl">${t.label}</span>${(!GLASS_NAV&&S.tab===t.id)?'<div class="ntick"></div>':''}</button>`).join('')}${GLASS_NAV?`<div class="ntick-slide" style="transform:translate(${(typeof window._navPillX==='number'?window._navPillX:0)}px,-50%)"></div>`:''}<div class="rail-foot"><div class="rail-me" onclick="openProfileArea('me')"><div style="width:36px;height:36px;flex-shrink:0;cursor:pointer;display:flex">${avMe(36,'hdr')}</div><div class="rail-me-txt"><div class="rail-me-nm">${escHtml(me.name)}</div><div class="rail-me-rl">${_meRoleLabel()}</div></div><svg class="rail-me-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></div></div></div>`;}
 
 
 function showSaveToast(){const t=document.createElement('div');t.textContent='\u2713 Changes saved';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#15803d;color:#fff;padding:10px 24px;border-radius:10px;font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.2);transition:opacity .4s';document.body.appendChild(t);setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),400);},1800);}
@@ -26882,7 +27386,7 @@ function openNotif(id){
   // Challenge Day 2B: a pull out (staff) opens Matchmaking on Sign ups.
   if(t==='challenge_pull_out'&&isStaffOrOwner()){_cdOpenFromNotif(md.event_id||null);return;}
   // Challenge Day 2C: the member types open Programme > Events and refetch.
-  if(t==='challenge_open'||t==='challenge_opponent_found'||t==='challenge_looking_again'||t==='challenge_fight_confirmed'){_cdmOpenFromNotif();return;}
+  if(t==='challenge_open'||t==='challenge_opponent_found'||t==='challenge_looking_again'||t==='challenge_fight_confirmed'||t==='challenge_result'){_cdmOpenFromNotif();return;}   // 199: a result opens the event card
   // admin_message and any unknown type: just close the inbox so the
   // user returns to whatever they were doing. Mark-as-read already ran.
   S.inboxOpen=false;render();

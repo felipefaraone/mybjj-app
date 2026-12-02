@@ -267,6 +267,36 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;font-f
 .fi .nb .fbelt{flex-shrink:0;margin:0}
 .fi.cc .w span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.12}
 .fi .p small{display:block;font:600 1.05cqw var(--body);color:rgba(255,255,255,.6);text-align:right}
+/* 199: Challenge Day. The rows are .fi cards; up to 6 one column, 7 to 14 two compact
+   columns (the server pages by 14), so every row always fits and none is cut. */
+.chc{display:grid;gap:.7cqw;height:100%;align-content:center;grid-auto-flow:column}
+.chc.c2{grid-template-columns:1fr 1fr;column-gap:1cqw}
+.chc .fi{grid-template-columns:7.4cqw 1fr;height:100%;min-height:0;padding:0 1.4cqw}
+.chc.c2 .fi{grid-template-columns:5.2cqw 1fr;padding:0 1cqw}
+.ch-t{font:800 1.9cqw/1 var(--display);font-variant-numeric:tabular-nums}
+.chc.c2 .ch-t{font-size:1.5cqw}
+.ch-t .tag{display:table;margin-top:.5cqw;background:var(--acc);color:var(--accInk)}
+.ch-m{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:1.6cqw;min-width:0}
+.chc.c2 .ch-m{gap:1cqw}
+.ch-s{display:flex;align-items:center;gap:1cqw;min-width:0}
+.ch-s.l{justify-content:flex-end;text-align:right}
+.ch-n{min-width:0}
+.ch-n b{display:block;font:900 2.3cqw/1 var(--display);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chc.c2 .ch-n b{font-size:1.6cqw}
+.ch-g{display:block;font:800 .95cqw var(--display);letter-spacing:.25cqw;text-transform:uppercase;margin-top:.5cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chc.c2 .ch-g{font-size:.8cqw;letter-spacing:.18cqw;margin-top:.35cqw}
+.ch-g i{font-style:normal;color:rgba(255,255,255,.72)}
+.ch-vs{font:900 1.8cqw var(--display);color:rgba(255,255,255,.45)}
+.chc.c2 .ch-vs{font-size:1.3cqw}
+.chr .fi{grid-template-columns:4.2cqw 1fr auto}
+.chr .ch-n b{font-size:2.3cqw}
+.chr .ch-n b em{font-style:normal;color:rgba(255,255,255,.45)}
+.chr .ch-g{display:flex;align-items:center;gap:1cqw}
+.chr .ch-g .tag{background:var(--acc);color:var(--accInk)}
+.chr .fi .p{font:800 1.8cqw var(--display);letter-spacing:.18cqw;text-transform:uppercase}
+.chr.c2 .fi{grid-template-columns:3cqw 1fr auto}
+.chr.c2 .ch-n b{font-size:1.6cqw}
+.chr.c2 .fi .p{font-size:1.3cqw}
 .week{display:grid;grid-template-rows:auto repeat(4,1fr);gap:.8cqw}
 .week .k{font:700 1.3cqw var(--display);letter-spacing:.14cqw;color:rgba(255,255,255,.75);align-self:end}
 .wk{display:flex;align-items:center;justify-content:space-between;gap:1cqw;border-radius:1cqw;background:rgba(255,255,255,.06);padding:0 1.6cqw;font-size:1.5cqw;font-weight:500}
@@ -644,7 +674,7 @@ let TOKEN=null,P=null,list=[],idx=-1,dwell=15000,dwellStart=0,inflight=false;
 // 190: this file's build. BUMP IT WITH EVERY CHANGE TO tv.html: a TV that has the
 // page open (or a player that cached it) checks the published file every 10
 // minutes and reloads at the end of a show when the build there is different.
-const TV_BUILD='tv190';
+const TV_BUILD='tv199';
 const BUILD_RE=new RegExp('const TV_'+'BUILD=\'([A-Za-z0-9._-]+)\'');
 const BUILD_EVERY_MS=10*60000;
 let buildNext=0,buildNew=null;
@@ -897,6 +927,88 @@ function sCurric(s){
     +`<div class="cw-k">WEEK</div><div class="big">${esc(w.week)}</div><div class="cw-k">OF ${esc(w.of)}${r?' · '+esc(r.toUpperCase()):''}</div>`
     +(theme?`<div class="cw-th">${esc(theme)}</div>`:'')+'</div></div>';
 }
+/* ---------- 199: Challenge Day (payload key 'challenge', _tv_challenge) ---------- */
+// Screens: challenge_main, challenge_card_adults / _kids (page k > 1:
+// challenge_card_p<k>_adults / _kids), challenge_results (page k: challenge_results_p<k>).
+// A kid (minor) never has a photo (avat) and is first name and initial (tvName).
+const CH=()=>(P&&P.challenge)||null;
+const chPer=()=>Number(CH()&&CH().per_page)||14;
+function chParse(s){const m=String(s||'').match(/^challenge_(main|card|results)(?:_p(\d+))?(?:_(adults|kids))?$/);return m?{k:m[1],page:Number(m[2]||1),aud:m[3]||'adults'}:null;}
+// bout order, earliest first, as challenge_fight_card and the share image. The card
+// lists come in that order from _tv_challenge; the results list comes main event and
+// co-main first (_challenge_adult_results) with no bout_order, so it is put back in
+// time order here (stable: fights with the same or no time keep the server's order).
+const chArr=v=>Array.isArray(v)?v:[];
+const chByTime=v=>chArr(v).map((f,i)=>({f,i})).sort((x,y)=>{const a=x.f.start_time||'',b=y.f.start_time||'';
+  if(a&&b&&a!==b)return a<b?-1:1;if(!a!==!b)return a?-1:1;return x.i-y.i;}).map(x=>x.f);
+function chRec(p){const r=p&&p.record;return r?' · '+(r.wins|0)+'-'+(r.losses|0)+'-'+(r.draws|0):'';}
+function chGym(p,withRec){const t=unitTag(p&&p.gym);return `<span style="color:${t.col}">${esc(p&&p.gym||'')}</span>${withRec&&chRec(p)?`<i>${esc(chRec(p))}</i>`:''}`;}
+function chSide(p,left,kid){
+  const nm=`<div class="ch-n"><b>${esc(tvName(p))}</b><span class="ch-g">${chGym(p,true)}</span></div>`,a=avat(p,3.6,false,kid);
+  return `<div class="ch-s${left?' l':''}">${left?a+nm:nm+a}</div>`;
+}
+function chList(rows,kid){
+  const n=rows.length;if(!n)return '';
+  const two=n>6,r=two?Math.ceil(n/2):n;
+  const st=two?`grid-template-rows:repeat(${r},minmax(0,5.6cqw))`:`grid-template-rows:repeat(${r},6.2cqw)`;
+  return `<div class="chc${two?' c2':''}" style="${st}">${rows.map((f,i)=>`<div class="fi in" style="--i:${Math.min(i,12)}"><div class="ch-t">${esc(f.start_time||'')}${f.billing==='co_main'?'<span class="tag">CO-MAIN</span>':''}</div>`
+    +`<div class="ch-m">${chSide(f.a,true,kid)}<div class="ch-vs">VS</div>${chSide(f.b,false,kid)}</div></div>`).join('')}</div>`;
+}
+function sChMain(){
+  const c=CH(),m=c&&c.main;if(!m||!m.a||!m.b)return '';
+  const kid=m.prog==='kids',a=m.a,b=m.b;
+  const nameBlock=p=>{if(isMinor(p,kid))return esc(tvName(p));const w=tvName(p).split(' ');return `<span>${esc(w[0])}</span>${esc(w.slice(1).join(' '))}`;};
+  const fc=p=>avRing(avPair(p&&p.belt)),ft=p=>avPair(p&&p.belt)[1];
+  const ftr=(p,side,i)=>`<div class="ftr ${side} in" style="--i:${i};--fc:${fc(p)};--fct:${ft(p)}"><div class="corner">${esc(String(p.gym||'').toUpperCase())}</div>${avat(p,11,false,kid)}<div class="fn">${nameBlock(p)}</div>${beltOf(p,240,'bfo')}</div>`;
+  // a row only when both fighters have the value
+  const has=v=>v!=null&&v!=='';
+  const rows=[['AGE',a.age,b.age,''],['HEIGHT',a.height_cm,b.height_cm,' cm'],['WEIGHT',a.weight_kg,b.weight_kg,' kg']].filter(x=>has(x[1])&&has(x[2]))
+    .map(x=>[x[0],r2(x[1])+x[3],r2(x[2])+x[3]]);
+  if(a.record&&b.record)rows.push(['RECORD',chRec(a).slice(3),chRec(b).slice(3)]);
+  const tape=rows.map(x=>`<div class="trw"><div class="l">${esc(x[1])}</div><div class="m">${x[0]}</div><div class="r">${esc(x[2])}</div></div>`).join('');
+  const gl=`<b>${esc(m.start_time||'')}</b><span>MAIN EVENT · ${esc((c.date?dowDM(c.date):'').toUpperCase())}</span>`;
+  return `<div class="fo"><div class="arena" style="--lc:${fc(a)};--rc:${fc(b)}">${ftr(a,'red',0)}<div class="tape in" style="--i:2">${tape?'<div class="hd">TALE OF THE TAPE</div>'+tape:''}<div class="gapline">${gl}</div></div>${ftr(b,'blue',1)}</div></div>`;
+}
+function sChCard(aud,page){
+  const c=CH();if(!c||c.phase!=='card')return '';
+  const all=chArr(aud==='kids'?c.kids:c.adults),per=chPer();
+  return chList(all.slice((page-1)*per,page*per),aud==='kids');
+}
+function sChResults(page){
+  const c=CH();if(!c||c.phase!=='results')return '';
+  const per=chPer(),v=chByTime(c.results).slice((page-1)*per,page*per);if(!v.length)return '';
+  const two=v.length>6,r=two?Math.ceil(v.length/2):v.length;
+  const st=two?`grid-template-rows:repeat(${r},minmax(0,5.6cqw))`:`grid-template-rows:repeat(${r},6.2cqw)`;
+  return `<div class="chc chr${two?' c2':''}" style="${st}">${v.map((f,i)=>{
+    const res=f.result||{},draw=res.method==='draw',w=res.winner==='b'?f.b:f.a,l=res.winner==='b'?f.a:f.b;
+    const tag=f.billing==='main'?'<span class="tag">MAIN EVENT</span>':f.billing==='co_main'?'<span class="tag">CO-MAIN</span>':'';
+    const how=draw?'Draw':[res.method,res.detail].filter(Boolean).join(' · ');
+    return `<div class="fi in" style="--i:${Math.min(i,12)}">${avat(w,3.6,false,false)}<div class="ch-n"><b>${esc(tvName(w))} <em>${draw?'AND':'DEF.'}</em> ${esc(tvName(l))}</b><span class="ch-g">${tag}${chGym(w,false)}</span></div><div class="p">${esc(how)}</div></div>`;}).join('')}</div>`;
+}
+function chScr(s){
+  const q=chParse(s);if(!q||!CH())return null;
+  if(q.k==='main')return sChMain;
+  if(q.k==='card')return ()=>sChCard(q.aud==='kids'?'kids':'adults',q.page);
+  return ()=>sChResults(q.page);
+}
+const scrFn=s=>SCR[s]||chScr(s);
+function chTitle(){const c=CH();return (c&&c.title)||'Challenge Day';}
+function chSub(s){
+  const c=CH(),q=chParse(s);if(!c||!q)return '';
+  const day=c.date?dowDM(c.date):'';
+  if(q.k==='main')return 'Main event'+(day?' · '+day:'');
+  if(q.k==='results'){const n=Math.ceil(((c.results||[]).length)/chPer());return 'Results'+(day?' · '+day:'')+(n>1?' · '+q.page+' of '+n:'');}
+  const all=q.aud==='kids'?(c.kids||[]):(c.adults||[]),n=Math.ceil(all.length/chPer());
+  return 'Fight card · '+(q.aud==='kids'?'Kids':'Adults')+(all.length>6?' · '+all.length+' fights':'')+(n>1?' · '+q.page+' of '+n:'');
+}
+// the bottom bar on a Challenge Day screen: [label, line]
+function chBar(s){
+  const c=CH(),q=chParse(s);if(!c||!q)return null;
+  if(q.k==='results')return ['RESULTS','Kids results go to their parents'+(c.results_until?' · on screen until '+dowDM(c.results_until):'')];
+  if(q.k==='main')return ['FIGHT CARD',[(c.total|0)+((c.total|0)===1?' fight':' fights'),c.first_time?'first fight '+c.first_time:'',c.host||''].filter(Boolean).join(' · ')];
+  const pc=c.pullouts_close_on;
+  return ['FIGHT CARD','Confirmed fights'+(pc&&today()<=String(pc).slice(0,10)?' · it can change until '+dowDM(pc):'')];
+}
 const SCR={race_adults:()=>sRace('adult'),race_kids:()=>sRace('kids'),chase_adults:()=>sChase('adult'),chase_kids:()=>sChase('kids'),
   battle:()=>sBattle(),battle_adults:()=>sBattle('adult'),battle_kids:()=>sBattle('kids'),
   rules:sRules,feed:()=>sFeed(),feed_adults:()=>sFeed('adult'),feed_kids:()=>sFeed('kids'),gi_nogi:sGi,last_results:sLast,
@@ -907,6 +1019,7 @@ const SCR={race_adults:()=>sRace('adult'),race_kids:()=>sRace('kids'),chase_adul
   curriculum_week_adults:()=>sCurric('curriculum_week_adults'),curriculum_week_kids:()=>sCurric('curriculum_week_kids')};   // 189
 function monthName(){const d=pd(isEvent()?today():(comp().period_from||today()));return MFULL[d.getMonth()];}
 function title(s){
+  if(/^challenge_/.test(s))return chTitle();                                    // 199
   const c=comp();
   if(s==='race_adults'||s==='race_kids')return isEvent()?c.name:monthName()+' race';
   if(s==='chase_adults'||s==='chase_kids')return chaseTitle(P.chase&&P.chase[audOf(s)]);
@@ -922,6 +1035,7 @@ function title(s){
   return '';
 }
 function sub(s){
+  if(/^challenge_/.test(s))return chSub(s);                                     // 199
   const c=comp(),t=today();
   if(/^battle/.test(s)){const pr=battlePair(s==='battle_kids'?'kids':'adult');return (s==='battle_kids'?'Kids · ':s==='battle_adults'?'Adults · ':'')+(pr?pr.h.unit+' vs '+pr.o.unit:'');}
   if(/^cup_/.test(s))return audLabel(audOf(s))+(/^cup_over_/.test(s)&&!(P.cup&&P.cup.phase==='published')?' · final results coming soon':' · final results');
@@ -977,8 +1091,9 @@ function fitRows(root){
 }
 
 /* ---------- rotation: one 90 s cycle per playlist ---------- */
+let curScr='';                                                              // 199: the bar follows the screen
 function paint(s){
-  let html='';try{html=SCR[s]();}catch(e){html='';}
+  let html='';try{html=scrFn(s)();}catch(e){html='';}
   const el=document.createElement('div');el.className='scr';el.innerHTML=html;el.dataset.s=s;
   const stage=$('stage'),old=stage.querySelector('.scr.on');
   stage.querySelectorAll('.scr').forEach(x=>{if(x!==old)x.remove();});
@@ -992,12 +1107,13 @@ function paint(s){
   const t=title(s);
   $('sTitle').innerHTML=xmas()?BONBON('#d62839','#f6c453')+esc(t)+BONBON('#1f8a4c','#f6c453'):esc(t);
   $('sSub').textContent=sub(s);
+  curScr=s;bar();                                                           // 199
 }
 function usable(pl){
   const out=[];let spare=0;
   (Array.isArray(pl)?pl:[]).forEach(x=>{
     const s=x&&x.screen,sec=Math.max(0,Number(x&&x.seconds)||0);
-    let ok=!!SCR[s];if(ok){try{ok=!!SCR[s]();}catch(_){ok=false;}}
+    const fn=scrFn(s);let ok=!!fn;if(ok){try{ok=!!fn();}catch(_){ok=false;}}   // 199: paged challenge keys
     if(ok)out.push({screen:s,seconds:sec});else spare+=sec;
   });
   if(out.length)out[0].seconds+=spare;
@@ -1014,7 +1130,7 @@ function bumpShow(){
   catch(_){showN=Math.floor(Date.now()/60000);}
 }
 function pickShow(all){
-  const pinned=x=>/^up_next_/.test(x.screen)||/^race_/.test(x.screen);
+  const pinned=x=>/^up_next_/.test(x.screen)||/^race_/.test(x.screen)||/^challenge_/.test(x.screen);   // 199: the whole card every show
   const pin=all.filter(pinned),rest=all.filter(x=>!pinned(x));
   const n=Math.max(0,PER_SHOW-pin.length),out=pin.slice(),k=Math.min(n,rest.length);
   for(let i=0;i<k;i++)out.push(rest[(showN*n+i)%rest.length]);
@@ -1058,6 +1174,8 @@ function clock(){
 let barKey='';
 // 158: one calm line. The names live on Up next, inside the class window only.
 function bar(){
+  const cb=chBar(curScr);                                                   // 199
+  if(cb){const ck='ch|'+cb.join('|');if(ck===barKey)return;barKey=ck;$('mK').textContent=cb[0];$('mLine').innerHTML=`<span>${esc(cb[1])}</span>`;return;}
   const c=P&&P.next_class;
   const key=JSON.stringify(c?[c.state,c.time,c.opens_at,c.label,c.here,c.on_the_way,Array.isArray(c.going)?c.going.length:0]:null);
   if(key===barKey)return;barKey=key;
