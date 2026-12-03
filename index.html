@@ -629,6 +629,17 @@ input[type="search"]::-webkit-search-results-decoration{-webkit-appearance:none;
 .chsh-wait{display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--text3)}
 .ch-shb{width:32px;height:32px;flex-shrink:0;border-radius:50%;border:1px solid var(--border);background:var(--card);color:var(--blue);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .ch-shb:hover,.ch-shb:active{background:var(--blue-tint)}
+/* 205: a title run ("2 months in a row") on a Journey title node, and the profile's
+   trophy case (one badge per month title, newest first, scrolls sideways) */
+.tlrun{display:inline-block;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:10px;line-height:1;letter-spacing:1px;text-transform:uppercase;color:var(--amber-text);background:var(--amber-bg);border:1px solid var(--amber-border);border-radius:5px;padding:3px 6px;margin-left:6px;vertical-align:1px;white-space:nowrap}
+.trc-row{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}.trc-row::-webkit-scrollbar{display:none}
+.trc-b{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:52px;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:center}
+button.trc-b{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.trc-d{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin-bottom:3px}
+.trc-d .crown{filter:none;margin-top:2px}
+button.trc-b:active .trc-d{transform:scale(.96)}
+.trc-m{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;line-height:1;letter-spacing:1px;color:var(--text)}
+.trc-p{font-size:10px;line-height:1.1;color:var(--text3)}
 .ch-rows{container-type:inline-size}   /* the champions rows size their belt as the ranking's .lbt does */
 .ch-shb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .ev-acts{display:flex;gap:8px;margin-top:12px}
@@ -3442,12 +3453,33 @@ function _champLabel(r){
   const mon=String((r&&r.title_month)||'');
   return Number(r&&r.place)===1?mon+' champion':_lbOrd(r&&r.place)+' place in '+mon;
 }
+// 205: title runs. streak (closed months in a row as 1st, as of that row's month)
+// and is_latest (that month is its race's most recent close) come from the server
+// (_month_title_streak, through competition_month_titles / my_month_title_share);
+// nothing here works a run out. Before 205 the columns are absent: no run anywhere.
+const RUBY_CAP=4;   // rubies on the crown: one per defense, at most 4 (the run's number is in the text)
+// The run of one title row: its streak when it is a 1st place, else 0.
+function _champRunOf(r){
+  const n=Number(r&&r.streak);
+  return (r&&r.streak!=null&&Number(r.place)===1&&Number.isFinite(n)&&n>=1)?n:0;
+}
+// The run a person holds NOW: their latest title (_champMark) is a 1st place in the
+// race's most recent close. Anything else: 0, and the art is exactly today's.
+function _champCurStreak(studentDbId){
+  const mk=_champMark(studentDbId);
+  return (mk&&mk.is_latest===true)?_champRunOf(mk):0;
+}
+// Rubies for a run: its defenses (streak - 1), capped.
+function _champRubyN(streak){return Math.min(Math.max((Number(streak)||0)-1,0),RUBY_CAP);}
+// "2 months in a row"; '' for a run of 1 (or none).
+function _champRunText(streak){const n=Number(streak)||0;return n>=2?n+' months in a row':'';}
 // The profile header's eyebrow while the student holds a title (the Journey's
 // own label; never a count of titles).
 const _CHAMP_EYEBROW='font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:10px;letter-spacing:1.5px;text-transform:uppercase;line-height:1';
 function _champEyebrow(studentDbId,mb){
-  const mk=_champMark(studentDbId);
-  return mk?'<div style="'+_CHAMP_EYEBROW+';color:var(--amber-text);margin-bottom:'+(mb==null?6:mb)+'px">'+escHtml(_champLabel(mk))+'</div>':'';
+  const mk=_champMark(studentDbId);if(!mk)return '';
+  const run=_champRunText(_champCurStreak(studentDbId));                          // 205: only while it is the current title
+  return '<div style="'+_CHAMP_EYEBROW+';color:var(--amber-text);margin-bottom:'+(mb==null?6:mb)+'px">'+escHtml(_champLabel(mk)+(run?' · '+run:''))+'</div>';
 }
 // A 64px header avatar with a title: its laurels reach 16px past the disc, so
 // the header gives it room to touch neither the card edge nor the name.
@@ -3469,9 +3501,11 @@ function metalDefs(id,m){
   // polished metal: light top, bright body, a darker band, a reflection, a dark edge
   return `<linearGradient id="m${id}" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" style="stop-color:var(--${m}-hi)"/><stop offset=".28" style="stop-color:var(--${m})"/><stop offset=".55" style="stop-color:var(--${m}-mid)"/><stop offset=".72" style="stop-color:var(--${m}-shine)"/><stop offset="1" style="stop-color:var(--${m}-lo)"/></linearGradient>`;
 }
-// crown: 60 x 40 units
-function crownSVG(w,metal,belt,prog,anim){
+// crown: 60 x 40 units. 205: `rubies` (a title run's defenses, _champRubyN) take the
+// place of the band's two studs; none at 24px wide and under. 0 = exactly the old SVG.
+function crownSVG(w,metal,belt,prog,anim,rubies){
   const id=++UID,g=gemColors(belt,prog),h=w*40/60;
+  const rb=w>24?Math.min(Math.max(Math.floor(Number(rubies)||0),0),RUBY_CAP):0;
   const body='M6 33 L3 10 L17 21 L30 4 L43 21 L57 10 L54 33 Z';
   const gem='30,10.5 37.8,17.6 35.6,28.2 24.4,28.2 22.2,17.6';
   const gemR='30,10.5 37.8,17.6 35.6,28.2 30,28.2';
@@ -3485,13 +3519,20 @@ function crownSVG(w,metal,belt,prog,anim){
     <circle cx="3" cy="9.5" r="3" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
     <circle cx="30" cy="3.6" r="3.4" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
     <circle cx="57" cy="9.5" r="3" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
-    <circle cx="15" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/><circle cx="45" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/>
+    ${rb?_crownRubies(rb):`<circle cx="15" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/><circle cx="45" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/>`}
     <polygon points="${gem}" fill="${g.base}" style="stroke:${stroke}" stroke-width="1.1" stroke-linejoin="round"/>
     ${g.tip?`<polygon points="${gemR}" fill="${g.tip}"/><polygon points="${gem}" fill="none" style="stroke:${stroke}" stroke-width="1.1" stroke-linejoin="round"/>`:''}
     <polygon points="${facet}" fill="#fff" opacity="${g.dark?.42:.32}"/>
     <circle cx="26.4" cy="15.6" r="1.3" fill="#fff" opacity=".9"/>
     <g clip-path="url(#cp${id})"><rect class="shine" x="-34" y="-4" width="16" height="48" fill="url(#sh${id})" transform="skewX(-18)"/></g>
   </svg>`;
+}
+// 205: n rubies centred on the crown's band (y 30-38), 11.5 units apart; tokens only
+function _crownRubies(n){
+  let s='';const gap=11.5,x0=30-gap*(n-1)/2;
+  for(let i=0;i<n;i++){const x=+(x0+gap*i).toFixed(2);
+    s+=`<circle cx="${x}" cy="34" r="3.6" style="fill:var(--red);stroke:var(--red-text)" stroke-width=".9"/><circle cx="${+(x-1.1).toFixed(2)}" cy="32.8" r="1.1" fill="#fff" opacity=".55"/>`;}
+  return s;
 }
 // laurel crown for 2nd and 3rd: 60 x 40 units, the crown's box (the mock's, unchanged)
 function wreathHeadSVG(w,metal){
@@ -3518,9 +3559,9 @@ function wreathHeadSVG(w,metal){
 // The head piece of a month title, one source (_champArt, the Journey title
 // dot): 1st wears the crown (gem in the belt colour); 2nd and 3rd a laurel
 // crown in silver / bronze (docs/mocks/champion-head-2nd-3rd.html, no gem).
-function _champHeadSVG(place,w,metal,belt,prog,anim){
+function _champHeadSVG(place,w,metal,belt,prog,anim,rubies){
   const p=Number(place);
-  return (p===2||p===3)?wreathHeadSVG(w,metal):crownSVG(w,metal,belt,prog,anim);
+  return (p===2||p===3)?wreathHeadSVG(w,metal):crownSVG(w,metal,belt,prog,anim,rubies);
 }
 // ornaments: 160 x 160 units, avatar r=50 at (80,80)
 const P=(r,a)=>[80+r*Math.cos(a*Math.PI/180),80+r*Math.sin(a*Math.PI/180)];
@@ -3597,7 +3638,7 @@ function _champArt(avatarHtml,studentDbId,size){
   const orn=`<svg class="orn" width="${W}" height="${W}" viewBox="0 0 160 160" style="left:${-sz*.3}px;top:${-sz*.3}px" aria-hidden="true"><defs>${metalDefs(id,m)}</defs>${ornA(id,m,tier,g)}</svg>`;
   const w=Math.round(sz*(tier==='full'?.62:tier==='compact'?.74:.82)),h=w*40/60;
   const sh=tier==='full'?_champShine(studentDbId):null;
-  let cr=_champHeadSVG(mk.place,w,m,belt,prog,sh!=null);
+  let cr=_champHeadSVG(mk.place,w,m,belt,prog,sh!=null,_champRubyN(_champCurStreak(studentDbId)));   // 205
   if(sh)cr=cr.replace('class="shine"','class="shine" style="animation-delay:'+sh+'"');
   return `<span class="chav" style="width:${sz}px;height:${sz}px">${orn}${avatarHtml}<span class="chav-cr" style="position:absolute;z-index:2;left:${(sz-w)/2}px;top:${-h*.62}px;display:flex">${cr}</span></span>`;
 }
@@ -5765,7 +5806,8 @@ function rTL(journey,subject,opt){
       return '<div class="tli"><div class="tldot" style="background:linear-gradient(180deg,var(--'+mt+'-hi),var(--'+mt+'));border:2px solid var(--'+mt+'-lo)">'
         +_champHeadSVG(r.place,24,mt,r.belt,r.minor?'kids':'adult',false).replace('class="crown"','class="crown" style="filter:none;margin-top:1px"')+'</div>'
         +'<div class="tlb"'+((i===arr.length-1&&!nextNode)?' style="padding-bottom:4px"':'')+'>'
-          +'<div class="tlt" style="color:var(--text)">'+escHtml(m.label)+'</div>'
+          +'<div class="tlt" style="color:var(--text)">'+escHtml(m.label)
+            +(_champRunOf(r)>=2?'<span class="tlrun">'+escHtml(_champRunText(_champRunOf(r)))+'</span>':'')+'</div>'   // 205: as of that month
           +'<div class="tld">'+meta+'</div>'
         +'</div></div>';
     }
@@ -6878,6 +6920,9 @@ ${healthLine}
      a modal that contains the same info + actions, so the inline panel
      was redundant and visually clashed with the new design.) -->
 
+
+<!-- 205: the trophy case (month titles), whenever there is one -->
+${_champTrophyCase(s._dbId)}
 
 <!-- Section 3: Journey — always visible. G16b collapses entries >3
      to last 3 + "Show all" link. -->
@@ -11118,9 +11163,10 @@ function _shareCardData(t,named){
   const place=Number(t.place);if(!(place>=1&&place<=3)||!t.period_from)return null;
   const mon=MFULL[_parseISODate(String(t.period_from).slice(0,10)).getMonth()],MON=mon.toUpperCase();
   const ord=_lbOrd(place),name=String(t.display_name||'').trim();
-  return {place,metal:METAL[place],name,
+  const run=_champRunOf(t);   // 205: that month's run (1st only); 0 / 1 = today's card
+  return {place,metal:METAL[place],name,rubies:_champRubyN(run),
     initials:(name.split(/\s+/).map(w=>w[0]||'').slice(0,2).join('')||'?').toUpperCase(),
-    tag:place===1?MON+' CHAMPION':MON+' · '+ord.toUpperCase()+' PLACE',
+    tag:place===1?MON+' CHAMPION'+(run>=2?' · '+run+' IN A ROW':''):MON+' · '+ord.toUpperCase()+' PLACE',
     belt:t.belt||'',degree:Number(t.degree)||0,
     line:(place===1?'Most':ord+' most')+' dedicated on the mats at myBJJ',
     classes:String(Number(t.classes)||0),label:'CLASSES IN '+MON,
@@ -11168,7 +11214,7 @@ async function _drawChampShareCard(d,fmt){
   const [logo,orn,head,belt,photo]=await Promise.all([
     new Promise(ok=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ok(null);i.src='/logo.png';}),
     svgImg('<svg width="'+os+'" height="'+os+'" viewBox="0 0 160 160"><defs>'+metalDefs(id,m)+'</defs>'+ornA(id,m,'full',gemColors(d.belt,'adult'))+'</svg>',os,os),
-    svgImg(_champHeadSVG(d.place,hw,m,d.belt,'adult',false),hw,hh),
+    svgImg(_champHeadSVG(d.place,hw,m,d.belt,'adult',false,d.rubies),hw,hh),
     d.belt?svgImg(beltSVG(d.belt,d.degree,'adult',Math.round(bw*.3)),bw,bh):null,
     _champCardPhoto(d)]);
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;
@@ -11259,8 +11305,10 @@ async function _champShareRow(compId,month,studentId){
   const o=(Array.isArray(rows)?rows:[]).find(x=>x&&x.student_id===studentId);
   if(!o||o.minor===true||o.leaderboard_hidden!==false||o.audience!=='adult')return {row:null};
   const u=UNITS.find(x=>x&&x._dbId===o.unit_id);
+  // 205: the run from the title rows already loaded (competition_month_titles); no new read
+  const tr=_champTitles(studentId).find(x=>x&&x.competition_id===compId&&String(x.period_from).slice(0,10)===String(month).slice(0,10));
   return {named:true,row:{place:o.prize_rank,period_from:month,display_name:o.display_name,belt:o.belt,degree:o.degree,
-    photo_url:o.photo_url,unit_name:u?u.name:null,classes:o.classes_count}};
+    photo_url:o.photo_url,unit_name:u?u.name:null,classes:o.classes_count,streak:tr?tr.streak:null}};
 }
 async function openChampShare(compId,month,studentId){
   if(!S.loggedIn)return;
@@ -11299,6 +11347,34 @@ function champShareImage(){
   if(can){navigator.share(data).catch(e=>{if(!e||e.name!=='AbortError')console.warn('[mybjj] share:',e);});return;}
   const a=document.createElement('a');a.href=url;a.download=m.name;
   document.body.appendChild(a);a.click();a.remove();
+}
+// 205: the profile's trophy case. One badge per title row of the person (places 1-3,
+// competition_month_titles as already loaded: its visibility, its kids rule), newest
+// first; the head piece in the title's metal, rubies on a 1st for that month's run.
+// A badge opens that month's card only where the champions card would offer "Share
+// my card" (_champShareCan === 'own'); everywhere else it is not a button.
+function _champTrophyCase(studentDbId){
+  const rows=_champTitles(studentDbId).slice().sort((a,b)=>
+    (String(b.period_from)>String(a.period_from)?1:String(b.period_from)<String(a.period_from)?-1:0)||(Number(a.place)-Number(b.place)));
+  if(!rows.length)return '';
+  const who=_champStuById(studentDbId);
+  const badge=r=>{
+    const pl=Number(r.place),mt=METAL[pl]||'gold',d=_parseISODate(String(r.period_from).slice(0,10));if(!d)return '';
+    const mon=MFULL[d.getMonth()],tag=mon.slice(0,3).toUpperCase()+' '+String(d.getFullYear()).slice(2);
+    const prog=r.minor?'kids':((who&&who.prog)||'adult');
+    const head=_champHeadSVG(pl,30,mt,r.belt||'',prog,false,_champRubyN(_champRunOf(r)));
+    const run=_champRunOf(r),aria=_champLabel(r)+' '+d.getFullYear()+(run>=2?', '+_champRunText(run):'');
+    const inner='<span class="trc-d" style="background:linear-gradient(180deg,var(--'+mt+'-hi),var(--'+mt+'));border:2px solid var(--'+mt+'-lo)">'+head+'</span>'
+      +'<span class="trc-m">'+escHtml(tag)+'</span><span class="trc-p">'+escHtml(pl===1?'Champion':_lbOrd(pl))+'</span>';
+    return _champShareCan(r)==='own'
+      ?'<button type="button" class="trc-b" onclick="openChampShare(\''+escAttr(r.competition_id)+'\',\''+escAttr(String(r.period_from).slice(0,10))+'\')" aria-label="'+escAttr(aria+'. Share my card')+'">'+inner+'</button>'
+      :'<div class="trc-b" role="img" aria-label="'+escAttr(aria)+'">'+inner+'</div>';
+  };
+  return '<div class="card" style="padding:14px 16px 12px">'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">'
+      +'<div style="font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:16px;color:var(--text)">Titles</div>'
+      +'<div style="font-family:Barlow Condensed,sans-serif;font-weight:700;font-size:14px;color:var(--text3)">'+rows.length+'</div></div>'
+    +'<div class="trc-row">'+rows.map(badge).join('')+'</div></div>';
 }
 function rChampShareSheet(){
   const m=S.champShare;if(!m||!S.loggedIn)return '';

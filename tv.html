@@ -25,7 +25,9 @@
   /* each gym keeps its own colour on every TV (158) */
   --u-nb:#2b6cff;--u-cd:#d62839;--u-other:#6b7a90;
   /* 174: the app's metal tokens (index.html :root), with its dark-mode edges: the TV is always dark */
-  --gold-hi:#FFF8D6;--gold:#FFC928;--gold-mid:#F0A800;--gold-shine:#FFEA8A;--gold-lo:#C68A0A;--silver-hi:#FFFFFF;--silver:#E3E8EE;--silver-mid:#A7B1BD;--silver-shine:#F7F9FB;--silver-lo:#8C96A2;--bronze-hi:#FFE7CC;--bronze:#F2A35A;--bronze-mid:#D9782E;--bronze-shine:#FFC995;--bronze-lo:#B4652A}
+  --gold-hi:#FFF8D6;--gold:#FFC928;--gold-mid:#F0A800;--gold-shine:#FFEA8A;--gold-lo:#C68A0A;--silver-hi:#FFFFFF;--silver:#E3E8EE;--silver-mid:#A7B1BD;--silver-shine:#F7F9FB;--silver-lo:#8C96A2;--bronze-hi:#FFE7CC;--bronze:#F2A35A;--bronze-mid:#D9782E;--bronze-shine:#FFC995;--bronze-lo:#B4652A;
+  /* 205: the app's red, dark-mode text: a title run's rubies on the crown */
+  --red:#dc2626;--red-text:#fca5a5}
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;font-family:var(--body)}
 /* ================= TV (single dark broadcast look, colors set explicitly) ================= */
@@ -118,6 +120,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;font-f
 .lm .champ .av.ring{box-shadow:0 0 0 .3cqw var(--ring),0 0 0 .62cqw #f6c453,0 0 4cqw rgba(246,196,83,.65)}
 .lm .champ .tag2{font:900 2.8cqw/1 var(--display);letter-spacing:.55cqw;background:linear-gradient(180deg,#fff6d2,#f6c453 55%,#b8862b);-webkit-background-clip:text;background-clip:text;color:transparent}
 .lm .champ .mon{font:700 1.15cqw var(--display);letter-spacing:.35cqw;color:#f6c453}
+.lm .champ .run{font:800 1.25cqw/1 var(--display);letter-spacing:.4cqw;color:#fff6d2;border:.12cqw solid #f6c453;border-radius:.5cqw;padding:.3cqw .9cqw .2cqw}   /* 205 */
 .lm .champ .nm{font:900 3.4cqw/1 var(--display);text-transform:uppercase}
 .lm .champ .tbelt{width:26cqw;height:auto;filter:drop-shadow(0 .5cqw 1cqw rgba(0,0,0,.6))}
 .lm .champ .n{font:800 1.6cqw var(--display);letter-spacing:.2cqw;color:#f6c453;opacity:1}
@@ -574,8 +577,18 @@ function gemColors(belt,prog){
 function metalDefs(id,m){
   return `<linearGradient id="m${id}" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" style="stop-color:var(--${m}-hi)"/><stop offset=".28" style="stop-color:var(--${m})"/><stop offset=".55" style="stop-color:var(--${m}-mid)"/><stop offset=".72" style="stop-color:var(--${m}-shine)"/><stop offset="1" style="stop-color:var(--${m}-lo)"/></linearGradient>`;
 }
-function crownSVG(w,metal,belt,prog,anim){
+// 205: `rubies` (a title run's defenses) take the place of the band's two studs, as in
+// the app (index.html crownSVG / _crownRubies); 0 = the old SVG exactly.
+const RUBY_CAP=4;
+function _crownRubies(n){
+  let s='';const gap=11.5,x0=30-gap*(n-1)/2;
+  for(let i=0;i<n;i++){const x=+(x0+gap*i).toFixed(2);
+    s+=`<circle cx="${x}" cy="34" r="3.6" style="fill:var(--red);stroke:var(--red-text)" stroke-width=".9"/><circle cx="${+(x-1.1).toFixed(2)}" cy="32.8" r="1.1" fill="#fff" opacity=".55"/>`;}
+  return s;
+}
+function crownSVG(w,metal,belt,prog,anim,rubies){
   const id=++UID,g=gemColors(belt,prog),h=w*40/60;
+  const rb=w>24?Math.min(Math.max(Math.floor(Number(rubies)||0),0),RUBY_CAP):0;
   const body='M6 33 L3 10 L17 21 L30 4 L43 21 L57 10 L54 33 Z';
   const gem='30,10.5 37.8,17.6 35.6,28.2 24.4,28.2 22.2,17.6';
   const gemR='30,10.5 37.8,17.6 35.6,28.2 30,28.2';
@@ -589,7 +602,7 @@ function crownSVG(w,metal,belt,prog,anim){
     <circle cx="3" cy="9.5" r="3" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
     <circle cx="30" cy="3.6" r="3.4" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
     <circle cx="57" cy="9.5" r="3" style="fill:var(--${metal}-hi);stroke:var(--${metal}-lo)" stroke-width=".9"/>
-    <circle cx="15" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/><circle cx="45" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/>
+    ${rb?_crownRubies(rb):`<circle cx="15" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/><circle cx="45" cy="34" r="1.9" style="fill:var(--${metal}-hi)"/>`}
     <polygon points="${gem}" fill="${g.base}" style="stroke:${stroke}" stroke-width="1.1" stroke-linejoin="round"/>
     ${g.tip?`<polygon points="${gemR}" fill="${g.tip}"/><polygon points="${gem}" fill="none" style="stroke:${stroke}" stroke-width="1.1" stroke-linejoin="round"/>`:''}
     <polygon points="${facet}" fill="#fff" opacity="${g.dark?.42:.32}"/>
@@ -622,9 +635,13 @@ function wreathHeadSVG(w,metal){
 // the lead person's head piece by their place: 1st the gold crown, gem in their
 // belt (none for an Anonymous winner); 2nd / 3rd the laurel crown in silver /
 // bronze; any other place nothing
+// 205: a 1st place's title run (last_results rows' 'streak'; the server sends null for a
+// hidden member, and the TV never shows one for an Anonymous row either). 0 = none.
+const tvRun=p=>{const n=Number(p&&p.streak);return (p&&!p.anonymous&&p.streak!=null&&Number(p.rank)===1&&Number.isFinite(n)&&n>=1)?n:0;};
+const tvRunLine=p=>tvRun(p)>=2?`<div class="run">${tvRun(p)} MONTHS IN A ROW</div>`:'';
 const CROWN=(p,kid,place)=>{
   const n=Number(place);
-  if(n===1)return crownSVG(60,'gold',(p&&!p.anonymous)?p.belt:'',isMinor(p,kid)?'kids':'adult',false);
+  if(n===1)return crownSVG(60,'gold',(p&&!p.anonymous)?p.belt:'',isMinor(p,kid)?'kids':'adult',false,Math.min(Math.max(tvRun(p)-1,0),RUBY_CAP));
   return n===2?wreathHeadSVG(60,'silver'):n===3?wreathHeadSVG(60,'bronze'):'';
 };
 const IC={
@@ -674,7 +691,7 @@ let TOKEN=null,P=null,list=[],idx=-1,dwell=15000,dwellStart=0,inflight=false;
 // 190: this file's build. BUMP IT WITH EVERY CHANGE TO tv.html: a TV that has the
 // page open (or a player that cached it) checks the published file every 10
 // minutes and reloads at the end of a show when the build there is different.
-const TV_BUILD='tv200';
+const TV_BUILD='tv205';
 const BUILD_RE=new RegExp('const TV_'+'BUILD=\'([A-Za-z0-9._-]+)\'');
 const BUILD_EVERY_MS=10*60000;
 let buildNext=0,buildNew=null;
@@ -931,7 +948,7 @@ function sLast(){
   const ch=main[0],d=pd(L.month_start),mon=MFULL[d.getMonth()].toUpperCase()+' '+d.getFullYear();
   const rn=main.slice(1,3).map((p,i)=>`<span><i style="background:${i===0?'#c9ced6':'#c27a3a'}"></i>${esc(ord(p.rank))} ${esc(tvName(p))} · ${esc(fmt(p.points))}${beltOf(p,140,'mbelt')}</span>`).join('');
   const hl=(other.length?other:[]).slice(0,3).map((p,i)=>`<div class="it in" style="--i:${i+1}">${avat(p,4.6,false,true)}<div><div class="k">${esc('KIDS '+(p.rank===1?'CHAMPION':ord(p.rank).toUpperCase()))}</div><div class="nm">${esc(tvName(p))}</div>${beltOf(p,160,'ibelt')}</div><div class="v">${esc(fmt(p.points))} pts</div></div>`).join('');
-  return `<div class="lm"><div class="champ in" style="--i:0"><div class="shine"></div>${CROWN(ch,mainKid,ch.rank)}${avat(ch,7.4,true,mainKid)}<div class="tag2">${ch.rank===1?'CHAMPION':esc(ord(ch.rank).toUpperCase())}</div><div class="mon">${esc((mainKid?'KIDS · ':'')+mon)}</div><div class="nm">${esc(tvName(ch))}</div>${beltOf(ch,260,'cbelt')}${titleBelt()}<div class="n">${esc(fmt(ch.points))} POINTS</div>${rn?`<div class="rn">${rn}</div>`:''}</div>
+  return `<div class="lm"><div class="champ in" style="--i:0"><div class="shine"></div>${CROWN(ch,mainKid,ch.rank)}${avat(ch,7.4,true,mainKid)}<div class="tag2">${ch.rank===1?'CHAMPION':esc(ord(ch.rank).toUpperCase())}</div>${tvRunLine(ch)}<div class="mon">${esc((mainKid?'KIDS · ':'')+mon)}</div><div class="nm">${esc(tvName(ch))}</div>${beltOf(ch,260,'cbelt')}${titleBelt()}<div class="n">${esc(fmt(ch.points))} POINTS</div>${rn?`<div class="rn">${rn}</div>`:''}</div>
   <div class="hl">${hl}</div></div>`;
 }
 // 160: last month's results for one audience: its champion, then 2nd and 3rd
@@ -940,7 +957,7 @@ function sLastAud(aud){
   const rows=(aud==='kids'?L.kids:L.adult)||[];if(!rows.length)return '';
   const kid=aud==='kids',ch=rows[0],d=pd(L.month_start),mon=MFULL[d.getMonth()].toUpperCase()+' '+d.getFullYear();
   const hl=rows.slice(1,3).map((p,i)=>`<div class="it in" style="--i:${i+1}">${avat(p,4.6,false,kid)}<div><div class="k">${esc(ord(p.rank).toUpperCase())}</div><div class="nm">${esc(tvName(p))}</div>${beltOf(p,160,'ibelt')}</div><div class="v">${esc(fmt(p.points))} pts</div></div>`).join('');
-  return `<div class="lm"><div class="champ in" style="--i:0"><div class="shine"></div>${CROWN(ch,kid,ch.rank)}${avat(ch,7.4,true,kid)}<div class="tag2">${ch.rank===1?'CHAMPION':esc(ord(ch.rank).toUpperCase())}</div><div class="mon">${esc((kid?'KIDS':'ADULTS')+' · '+mon)}</div><div class="nm">${esc(tvName(ch))}</div>${beltOf(ch,260,'cbelt')}${titleBelt()}<div class="n">${esc(fmt(ch.points))} POINTS</div></div>
+  return `<div class="lm"><div class="champ in" style="--i:0"><div class="shine"></div>${CROWN(ch,kid,ch.rank)}${avat(ch,7.4,true,kid)}<div class="tag2">${ch.rank===1?'CHAMPION':esc(ord(ch.rank).toUpperCase())}</div>${tvRunLine(ch)}<div class="mon">${esc((kid?'KIDS':'ADULTS')+' · '+mon)}</div><div class="nm">${esc(tvName(ch))}</div>${beltOf(ch,260,'cbelt')}${titleBelt()}<div class="n">${esc(fmt(ch.points))} POINTS</div></div>
   <div class="hl">${hl}</div></div>`;
 }
 // 161: the event that just ended, one audience per screen. A hidden winner is
