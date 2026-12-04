@@ -4859,7 +4859,7 @@ function rAttsStaff(rows,cid,occ){
   const _readyIcon='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>';
   const _readyLine=(s,rd)=>{
     if(!rd)return '';
-    if(!canEditClassCounts())return `<div style="display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;color:var(--green-text)">${_readyIcon}Ready for ${escHtml(rd.label)}</div>`;
+    if(!canEditClassCounts()||_ownBeltLocked(s))return `<div style="display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;color:var(--green-text)">${_readyIcon}Ready for ${escHtml(rd.label)}</div>`;
     return `<button onclick="event.stopPropagation();openPromoteModal('${s.id}',{fromReady:true})" style="display:flex;align-items:center;gap:5px;min-height:28px;margin:0;padding:0;background:transparent;border:none;cursor:pointer;font-family:inherit;font-size:11px;font-weight:600;color:var(--green-text);text-align:left">${_readyIcon}Ready for ${escHtml(rd.label)}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><polyline points="9 18 15 12 9 6"/></svg></button>`;
   };
   // Birthday pill on the class's own date (not today). Staff only; visitors
@@ -6474,6 +6474,7 @@ function _revertTarget(sid,at){
 }
 function revertPromo(id){
   const s=STUDENTS.find(x=>x.id===id);if(!s||s._peer===true)return;
+  if(_ownBeltLocked(s)){showSaveToast2(OWN_BELT_MSG,'error');return;}   // 206: server refuses it
   const idx=_revertIdx(id);
   if(idx<0)return;
   const p=PROMOTION_LOG[idx];
@@ -6489,7 +6490,8 @@ function revertPromo(id){
   }
   render();
   withSb(c=>c.from('promotions').delete().eq('legacy_id',p.id),'delete promotion');
-  if(s._dbId)withSb(c=>c.from('students').update({belt:s.belt,degree:s.deg,grade:0,gi_grade:0,journey:s.journey||[]}).eq('id',s._dbId),'revert student');
+  if(s._dbId)withSb(c=>c.from('students').update({belt:s.belt,degree:s.deg,grade:0,gi_grade:0,journey:s.journey||[]}).eq('id',s._dbId),'revert student')
+    .then(r=>{if(!(r&&r.error)){_syncStaffBelt(s);render();}});   // 206: staff row follows in memory
 }
 
 // Whole-years age from a 'YYYY-MM-DD' dob, or null when absent/unparseable.
@@ -7945,6 +7947,8 @@ async function saveFbModal(sid){
 function openPromoteModal(sid, opts){
   if(!canEditClassCounts())return;
   const s=STUDENTS.find(x=>x.id===sid);if(!s||s._peer===true)return;
+  // 206: your own current belt is an owner's to change; only a history-only backfill opens
+  if(_ownBeltLocked(s)&&!(opts&&opts.backfill)){showSaveToast2(OWN_BELT_MSG,'error');return;}
   S.promoteFor=sid;
   // Form state seeded from the student's current belt/deg. Belt change
   // re-renders so the stripe dropdown's max can react (6 on black, 4
@@ -8183,6 +8187,11 @@ async function savePromote(skipDuplicateBeltConfirm,opts){
   // target == current with setCurrent ON → no-op.
   if(direction===0 && setCurrent){closePromoteModal();return;}
 
+  // 206: the server refuses a non-owner's change to their OWN belt or degree
+  // (trg_students_own_belt_guard). Stop before anything is written, or the promotion
+  // row would be left behind. A history-only backfill (setCurrent off) moves no belt.
+  if(setCurrent&&_ownBeltLocked(s)){closePromoteModal();showSaveToast2(OWN_BELT_MSG,'error');return;}
+
   // Duplicate-belt guard — when the admin picks a belt equal to the
   // student's current belt as a forward action (direction > 0), the
   // common cause is forgetting to bump the dropdown to the next belt.
@@ -8403,7 +8412,7 @@ async function savePromote(skipDuplicateBeltConfirm,opts){
           S.wallReactions[newDbId]={count:0,reacted:false,reactors:[]};
         }
       }catch(e){console.warn('[mybjj] promote insert:',e);}
-      try{await cli.from('students').update({
+      try{const _ur=await cli.from('students').update({
         // baseline_grade:0 — promoting CONSUMES the pre-app historical classes that
         // counted toward this grade, so progress toward the NEXT belt resets to 0.
         // Must run BEFORE recompute_student_stats (below), which sets
@@ -8411,7 +8420,12 @@ async function savePromote(skipDuplicateBeltConfirm,opts){
         // back to the old historical count. Only baseline_grade — baseline_total /
         // _gi / _nogi (lifetime) are untouched. Mode 1 forward promotion ONLY.
         belt:s.belt,degree:s.deg,grade:0,gi_grade:0,baseline_grade:0,journey:s.journey||[]
-      }).eq('id',s._dbId);}catch(e){console.warn('[mybjj] promote update student:',e);}
+      }).eq('id',s._dbId);
+        // 206: a refused write is said, not swallowed; a saved one is mirrored onto
+        // the person's staff row in memory (the DB already did it).
+        if(_ur&&_ur.error){console.warn('[mybjj] promote update student:',_ur.error);showSaveToast2(friendlyMutationError(_ur.error),'error');}
+        else{_syncStaffBelt(s);render();}
+      }catch(e){console.warn('[mybjj] promote update student:',e);}
       // recompute last_marker_date + grade/gi_grade from public.promotions.
       try{await cli.rpc('recompute_student_stats',{p_student_id:s._dbId});}catch(_){}
     }
@@ -8512,9 +8526,13 @@ async function savePromote(skipDuplicateBeltConfirm,opts){
       promoted_by_name:me.name, promoted_by_id:meStaffDbId()||null,
       unit_id:unit&&unit._dbId
     });}catch(e){console.warn('[mybjj] correction insert:',e);}
-    try{await cli.from('students').update({
+    try{const _ur=await cli.from('students').update({
       belt:s.belt,degree:s.deg,grade:0,gi_grade:0,journey:s.journey||[]
-    }).eq('id',s._dbId);}catch(e){console.warn('[mybjj] correction update student:',e);}
+    }).eq('id',s._dbId);
+      // 206: as Mode 1, say a refusal; mirror a save onto the staff row in memory.
+      if(_ur&&_ur.error){console.warn('[mybjj] correction update student:',_ur.error);showSaveToast2(friendlyMutationError(_ur.error),'error');}
+      else{_syncStaffBelt(s);render();}
+    }catch(e){console.warn('[mybjj] correction update student:',e);}
     try{await cli.rpc('recompute_student_stats',{p_student_id:s._dbId});}catch(_){}
   }
 }
@@ -21698,6 +21716,7 @@ function friendlyMutationError(err){
   const s=m.toLowerCase();
   const blob=(m+' '+details).toLowerCase();   // Postgres often names the table in `details`, not `message`
   if(s.includes('not in whitelist')||s.includes('email not in whitelist')) return "This email isn't authorized yet. Save the email first.";
+  if(s.includes('your own belt')) return OWN_BELT_MSG;   // 206: trg_students_own_belt_guard
   if(s.includes('rate limit')||s.includes('too many')||s.includes('429')) return 'Too many invites sent recently. Please wait a few minutes.';
   if(s.includes('not authoris')||s.includes('not authoriz')||s.includes('permission')||s.includes('forbidden')||s.includes('row-level')||s.includes('rls')||s.includes('policy')) return "You don't have permission to do that.";
   // Postgres constraint violations. These FAIL IDENTICALLY ON RETRY, so we must
@@ -22948,6 +22967,39 @@ function isStaffSelf(s){
   return false;
 }
 function canEditStaffRow(s){return isOwner()||isStaffSelf(s);}
+// 206 (supabase/206_staff_belt_sync.sql): a staff row's belt follows the person's own
+// students row, one way. _staffBeltSource is the DB's _staff_belt_source on the rows this
+// session already holds (STUDENTS, MY_STUDENT; no fetch): the person's adult rows with an
+// adult belt (kids rows never), the active ones when any are, and a value only when they
+// all agree. null = no single source: the staff row keeps its own belt and stays editable.
+const _ADULT_BELTS=['white','blue','purple','brown','black'];
+function _staffBeltSource(userId){
+  if(!userId)return null;
+  const rows=[];
+  const add=x=>{if(x&&x._userId===userId&&!rows.some(y=>y===x||(x._dbId&&y._dbId===x._dbId)))rows.push(x);};
+  (Array.isArray(STUDENTS)?STUDENTS:[]).forEach(add);
+  add(MY_STUDENT);
+  const adult=rows.filter(x=>(x.prog||'adult')==='adult'&&_ADULT_BELTS.indexOf(x.belt)>=0);
+  const act=adult.filter(x=>x._active!==false);
+  const cand=act.length?act:adult;
+  if(!cand.length)return null;
+  const key=x=>x.belt+':'+(Number(x.deg)||0);
+  if(cand.some(x=>key(x)!==key(cand[0])))return null;
+  return {belt:cand[0].belt,deg:Number(cand[0].deg)||0,stu:cand[0]};
+}
+// After a saved belt change on a students row the DB has already moved the staff row
+// (trg_student_belt_to_staff); mirror it in memory, and in S.me when it is the viewer's.
+function _syncStaffBelt(s){
+  if(!s||!s._userId||!Array.isArray(STAFF))return;
+  const src=_staffBeltSource(s._userId);if(!src)return;
+  let mine=false;
+  STAFF.forEach(st=>{if(st&&st._userId===s._userId){st.belt=src.belt;st.deg=src.deg;if(S.profile&&S.profile.id===st._userId)mine=true;}});
+  if(mine&&S.me){S.me.belt=src.belt;S.me.deg=src.deg;}
+}
+// Your own belt or degree is an owner's to change (trg_students_own_belt_guard refuses it).
+const OWN_BELT_MSG="You can't change your own belt. Ask an owner.";
+function _ownBeltLocked(s){return !!(s&&s._userId&&S.profile&&s._userId===S.profile.id&&!isOwner());}
+function _openLinkedStu(id){S.editStaff=null;S.editStaffTab='basic';S.editStaffDraft=null;viewStu(id);}
 function canRemoveStaffRow(s){return isOwner()&&!isStaffSelf(s);}
 function staffInitialsAuto(fullName){
   const parts=(fullName||'').trim().split(/\s+/).filter(Boolean);
@@ -23083,14 +23135,18 @@ async function saveEditStaff(sid){
   const ownerEdit=isOwner();
   const isSelf=isStaffSelf(s);
   const payload={first_name:first,last_name:last,full_name:fullName,initials,has_mybjj_gi:hasMybjjGi};
+  // 206: a belt that follows a member profile is not sent (the DB would replace it anyway)
+  const _beltLinked=ownerEdit&&!!_staffBeltSource(s._userId);
   if(ownerEdit){
     const roleTitle=String(D.roleTitle!=null?D.roleTitle:(s.roleTitle||'')).trim();
     const belt=String(D.belt!=null?D.belt:(s.belt||'')).trim().toLowerCase();
     const degRaw=String(D.degree!=null?D.degree:(s.deg!=null?s.deg:0));
     const degree=Number.parseInt(degRaw,10);
     if(roleTitle)payload.role_title=roleTitle;
-    if(belt)payload.belt=belt;
-    if(Number.isInteger(degree))payload.degree=degree;
+    if(!_beltLinked){
+      if(belt)payload.belt=belt;
+      if(Number.isInteger(degree))payload.degree=degree;
+    }
   }
   // Optimistic local merge so the back-rendered staffprof reflects
   // changes before the RPC round-trips.
@@ -23238,15 +23294,26 @@ ${roleField}
 ${emailRow}
 </div>`;
   // -------- Training --------
-  const beltField=ownerEdit
+  // 206: when the person has a single adult member profile, belt and degree follow it
+  // (the DB enforces it): read-only here, with the way to change them.
+  const _bsrc=ownerEdit?_staffBeltSource(s._userId):null;
+  const beltEditable=ownerEdit&&!_bsrc;
+  const beltShown=_bsrc?_bsrc.belt:beltVal;
+  const degShown=_bsrc?String(_bsrc.deg):degVal;
+  const beltField=beltEditable
     ?`<div class="erow"><div class="elbl">Belt</div><select class="esel" id="esf-belt">${BELT_OPTS.map(b=>`<option value="${b}" ${b===beltVal?'selected':''}>${b.charAt(0).toUpperCase()+b.slice(1)}</option>`).join('')}</select></div>`
-    :`<div class="erow"><div class="elbl">Belt</div><div style="flex:1;font-size:13px;color:var(--text2);text-align:right;text-transform:capitalize">${esc(beltVal||'—')}</div></div>`;
-  const degField=ownerEdit
+    :`<div class="erow"><div class="elbl">Belt</div><div style="flex:1;font-size:13px;color:var(--text2);text-align:right;text-transform:capitalize">${esc(beltShown||'—')}</div></div>`;
+  const degField=beltEditable
     ?`<div class="erow"><div class="elbl">Degree</div><select class="esel" id="esf-degree">${[0,1,2,3,4,5,6].map(i=>`<option value="${i}" ${String(i)===String(degVal)?'selected':''}>${i}</option>`).join('')}</select></div>`
-    :`<div class="erow"><div class="elbl">Degree</div><div style="flex:1;font-size:13px;color:var(--text2);text-align:right">${esc(degVal||'0')}</div></div>`;
+    :`<div class="erow"><div class="elbl">Degree</div><div style="flex:1;font-size:13px;color:var(--text2);text-align:right">${esc(degShown||'0')}</div></div>`;
+  const _bsrcFirst=_bsrc?(String(s.firstName||'').trim()||parseStaffName(s.name||'').split(' ')[0]||''):'';
+  const beltFollows=_bsrc
+    ?`<div id="esf-belt-follows" style="padding:8px 0 10px;font-size:12px;color:var(--text3);line-height:1.5">Follows ${_bsrcFirst?esc(_bsrcFirst)+'&#8217;s':'their'} <a href="#" onclick="event.preventDefault();_openLinkedStu('${_avq(_bsrc.stu.id)}')" style="color:var(--blue);text-decoration:underline">member profile</a>. To change it, use Promote there.</div>`
+    :'';
   const trainingTab=`<div class="ef" style="margin-top:8px">
 ${beltField}
 ${degField}
+${beltFollows}
 <div class="erow"><div class="elbl">Owns MyBJJ Gi</div><button class="toggle ${hasMybjjGi?'on':''}" id="esf-hasmybjjgi" onclick="this.classList.toggle('on')"></button></div>
 </div>
 <div style="margin-top:12px;font-size:11px;color:var(--text3);line-height:1.5;padding:0 4px">Promotion history is automatically updated when you use the Promote button. To fix historical entries, <a href="mailto:info@mybjj.com.au" style="color:var(--blue);text-decoration:underline">contact support</a>.</div>`;
@@ -28308,7 +28375,7 @@ function rAdminActionRow(s){
   // passes the guard.
   const iPriv='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3"/><path d="M3 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></svg>';
   return '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">'
-    +'<button class="admin-action-btn" onclick="openPromoteModal(\''+s.id+'\')">'+iPromote+'Promote</button>'
+    +(_ownBeltLocked(s)?'':'<button class="admin-action-btn" onclick="openPromoteModal(\''+s.id+'\')">'+iPromote+'Promote</button>')   // 206: not on your own row
     +'<button class="admin-action-btn" onclick="openEditCounts(\''+s.id+'\')">'+iCount+'+ Class count</button>'
     +'<button class="admin-action-btn" onclick="openFbModal(\''+s.id+'\')">'+iFb+'Feedback</button>'
     +'<button class="admin-action-btn" onclick="openPrivate(\''+s.id+'\')">'+iPriv+'+ Private</button>'
