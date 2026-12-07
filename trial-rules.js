@@ -13,8 +13,10 @@
  * TWINS (not shared, separate runtime; keep them in step by hand):
  *   supabase/functions/trial-booking/index.ts
  *     TRIAL_TYPE_CODES  — the server-side allow-list, the real control.
- *     classLabel()      — the email's class names (jmma -> Kids MMA, alev+Kids -> Teens BJJ).
- *     BOOKING_HORIZON_DAYS — how far ahead the server accepts a class_date.
+ *     classLabel()      — the email's class names (jmma -> Kids MMA, jun -> Kids BJJ,
+ *                         alev+Kids -> Teens BJJ).
+ *     BOOKING_HORIZON_DAYS — how far ahead the server accepts a class_date (35: one
+ *                         day of slack past trialSlots' last day, today+34).
  */
 (function(root){
   "use strict";
@@ -50,7 +52,7 @@
     fund: { grad:"g2", desc:"The core positions, escapes and principles everything else is built on.", age:"" },
     mma:  { grad:"g4", desc:"Striking, takedowns and ground game combined. High energy, serious cardio.", age:"" },
     jmma: { grad:"g4", title:"Kids MMA", desc:"Striking and grappling for kids. Coordination, confidence, and a lot of energy burned.", min:5, max:13 },
-    jun:  { grad:"g5", desc:"Jiu-Jitsu for juniors. Confidence, discipline and real skills, the fun way.", min:5, max:13 },
+    jun:  { grad:"g5", title:"Kids BJJ", desc:"Jiu-Jitsu for juniors. Confidence, discipline and real skills, the fun way.", min:5, max:13 },
     mini: { title:"Mini Champs", grad:"g6", desc:"First steps on the mats. Games, movement and a lot of laughing.", min:3, max:5 },
     omat: { grad:"g5", desc:"Open training. Roll, drill and put your own game together.", age:"" },
     // (type_code, audience)-specific — see the DISPLAY-LAYER PATCH note above.

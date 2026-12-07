@@ -43,12 +43,16 @@ const ALLOWED_ORIGINS = [
 ];
 
 // The visitor can be no more than this many days ahead. The page projects the
-// live weekly grid onto the next 21 days (3 weeks); we allow 22 (one day of slack) so a
-// timezone edge never rejects a legitimate booking. Computed in Australia/Sydney.
-const BOOKING_HORIZON_DAYS = 22;
+// live weekly grid onto the next 35 days (trial-rules.js trialSlots: today is day 0,
+// the last bookable day is today+34); we allow 35 (one day of slack past it) so a
+// timezone edge never rejects a legitimate booking. Compared as class_date <=
+// today+BOOKING_HORIZON_DAYS, computed in Australia/Sydney. TWIN of trialSlots'
+// 35-day window in trial-rules.js: change both together.
+const BOOKING_HORIZON_DAYS = 35;
 const SYDNEY_TZ = "Australia/Sydney";
 
-// Trial-bookable class types. MUST mirror trial.html's TRIAL_TYPES allow-list,
+// Trial-bookable class types. MUST mirror TRIAL_TYPES in trial-rules.js (shared by
+// trial.html and the next-class embed),
 // but defined INDEPENDENTLY here — the page's list is a UX affordance, this is the
 // control. The academy advertises these seven as trial entry points (jmma = Kids
 // MMA, a real entry point). A first-timer must not book, even with a tampered or
@@ -234,14 +238,15 @@ const DOW = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // Human class label from (type_code, audience). Mirrors public_timetable's
-// type_label CASE plus trial.html's two audience-specific overrides (jmma → Kids
-// MMA, alev+Kids → Teens BJJ) so the email names the class the person actually saw.
+// type_label CASE plus the COPY titles in trial-rules.js (jmma → Kids MMA,
+// jun → Kids BJJ, alev+Kids → Teens BJJ) so the email names the class the person
+// actually saw. TWIN of trial-rules.js titleFor(): change both together.
 function classLabel(type: string, audience: string): string {
   if (type === "jmma") return "Kids MMA";
   if (type === "alev" && audience === "Kids") return "Teens BJJ";
   const base: Record<string, string> = {
     nogi: "No-Gi", gi: "Gi", alev: "All Levels", beg: "Beginners", adv: "Advanced",
-    fund: "Fundamentals", mma: "MMA", jmma: "Junior MMA", jun: "Juniors",
+    fund: "Fundamentals", mma: "MMA", jmma: "Junior MMA", jun: "Kids BJJ",
     mini: "Mini Kids", omat: "Open Mat",
   };
   return base[type] || (type ? type.charAt(0).toUpperCase() + type.slice(1) : "Class");
