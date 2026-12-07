@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- PRODUCTION FILE - consumed by https://mybjj.com.au/ (home page "Next class" block) via iframe. Do not rename, move or delete without updating the WordPress embed URL first. -->
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script>
+// Embed detection — the schedule embed's pattern (mybjj-schedule-embed-example.html).
+// MUST be synchronous + in <head> so html.embedded lands before first paint.
+// chrome=1 forces standalone, chrome=0 forces embedded, no param → embedded when framed.
+(function(){
+  try{
+    var p = new URLSearchParams(location.search).get('chrome');
+    var embedded = (p === '1') ? false : (p === '0') ? true : (window.self !== window.top);
+    if(embedded) document.documentElement.classList.add('embedded');
+  }catch(e){}
+})();
+</script>
+<title>Next class — myBJJ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --blue:#1A5DAD; --blue-dark:#124680;
+    --ink:#16202b; --ink2:#5a6a78; --ink3:#93a0ac;
+    --line:#e1e7ee; --card:#fff; --page:#f5f7fa; --panel:#eef3f8;
+    --cta:#ECBE45;            /* John's site CTA yellow */
+    --cta-ink:#1b1b1b;
+    --amber:#8a5a00;
+    --radius:12px; --panel-radius:16px; --btn-radius:10px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:var(--page);color:var(--ink);font-family:'Barlow',system-ui,sans-serif;-webkit-font-smoothing:antialiased;line-height:1.35}
+  /* Embedded: transparent, so the WordPress section's own background shows through. */
+  html.embedded, html.embedded body{background:transparent}
+  .page{max-width:980px;margin:0 auto;padding:16px}
+  html.embedded .page{padding:0}
+
+  .nb{background:var(--panel);border-radius:var(--panel-radius);padding:24px}
+  .nb h2{font-size:26px;font-weight:700;letter-spacing:-.2px;line-height:1.2}
+  .nb .sub{color:var(--ink2);font-size:15px;margin-top:2px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
+  @media(max-width:640px){.grid{grid-template-columns:1fr}.nb{padding:18px}}
+  .gym{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;display:flex;flex-direction:column}
+  .gym h3{font-size:20px;font-weight:600;line-height:1.25}
+  .gym .addr{color:var(--ink2);font-size:13px;margin-top:2px}
+  .slot{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+  .lbl{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--blue)}
+  .lbl.kids{color:var(--amber)}
+  .when{display:flex;align-items:baseline;gap:8px;margin-top:4px}
+  .time{font-size:24px;font-weight:700}
+  .day{color:var(--ink2);font-size:14px}
+  .cls{font-size:15px;font-weight:600;margin-top:2px}
+  .meta{color:var(--ink2);font-size:13px;margin-top:1px}
+  .btn{display:block;width:100%;margin-top:10px;background:var(--cta);color:var(--cta-ink);border:0;border-radius:var(--btn-radius);padding:11px;font-family:'Barlow',sans-serif;font-weight:700;font-size:15px;text-align:center;text-decoration:none}
+  .btn:hover{filter:brightness(.96)}
+  .btn:focus-visible,.tt:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .none{color:var(--ink2);font-size:14px;margin-top:6px}
+  .tt{display:block;text-align:center;margin-top:auto;padding-top:14px;color:var(--blue);font-weight:600;font-size:14px;text-decoration:none}
+  .tt:hover{text-decoration:underline}
+  .foot{text-align:center;color:var(--ink2);font-size:12px;margin-top:14px}
+  .msg{color:var(--ink2);font-size:14px;margin-top:18px}
+  .msg a{color:var(--blue);font-weight:600}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="nb">
+    <h2>Next class at myBJJ</h2>
+    <div class="sub">Come and try a class for free.</div>
+    <div id="gyms"><div class="msg">Loading the timetable…</div></div>
+    <div class="foot">Updated live from the myBJJ timetable</div>
+  </div>
+</div>
+
+<!-- THE trial rules (copy map, TRIAL_TYPES, slot projection), shared with trial.html.
+     Bump ?v= in both pages when trial-rules.js changes. -->
+<script src="trial-rules.js?v=1"></script>
+<script>
+(function(){
+  "use strict";
+  var R = window.MyBJJTrial;
+
+  // Same public, read-only views + publishable key trial.html reads.
+  var SUPA = "https://dcilltzgegqsrgatskhz.supabase.co";
+  var ANON = "sb_publishable_EdatFnl6MfCgyd7tv7wHRw_Z5msKQTC";
+  var TRIAL_URL = "https://mybjj-app.com/trial.html";
+  var TIMETABLE_URL = "https://mybjj.com.au/my-schedule/";
+
+  var rows = [], units = [], loadedFor = "";
+
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+
+  // Same unit list as trial.html step 1: public_units rows that have classes in
+  // public_timetable, by name; address as stored (trial.html's unitAddressLine).
+  function bookableUnits(unitsMeta){
+    var has = {};
+    rows.forEach(function(r){ if(r.unit_id) has[r.unit_id] = 1; });
+    return (unitsMeta||[])
+      .filter(function(u){ return u.unit_id && has[u.unit_id]; })
+      .map(function(u){ return { id:u.unit_id, name:u.unit_name, legacy_id:String(u.legacy_id||"").toLowerCase(), address:String(u.address||"").trim() }; })
+      .sort(function(a,b){ return String(a.name).localeCompare(String(b.name)); });
+  }
+
+  function bookUrl(u, s){
+    return TRIAL_URL + "?unit=" + encodeURIComponent(u.legacy_id)
+      + "&class=" + encodeURIComponent(s.type_code)
+      + "&aud=" + encodeURIComponent(s.audience)
+      + "&at=" + encodeURIComponent(s.dateStr + "T" + s.time);
+  }
+
+  function slotHtml(u, audience, now){
+    var kids = audience === "Kids";
+    var s = R.nextTrialSlot(rows, u.id, audience, now);
+    var h = '<div class="slot"><div class="lbl' + (kids ? ' kids' : '') + '">' + (kids ? 'Kids' : 'Adults') + '</div>';
+    if(!s) return h + '<div class="none">See the timetable for the next class.</div></div>';
+    var meta = [];
+    if(s.ageRange) meta.push("Ages " + s.ageRange.min + " to " + s.ageRange.max);
+    if(s.duration) meta.push(s.duration + " min");
+    return h
+      + '<div class="when"><span class="time">' + esc(R.time12(s.time)) + '</span><span class="day">' + esc(R.dayWord(s.dateStr, s.dayOffset)) + '</span></div>'
+      + '<div class="cls">' + esc(s.title) + '</div>'
+      + (meta.length ? '<div class="meta">' + esc(meta.join(" · ")) + '</div>' : '')
+      + '<a class="btn" target="_top" href="' + esc(bookUrl(u, s)) + '">Book a free trial</a></div>';
+  }
+
+  function render(){
+    var host = document.getElementById("gyms");
+    if(!units.length){
+      host.innerHTML = '<div class="msg">No classes are published right now. <a target="_top" href="' + TIMETABLE_URL + '">View the timetable</a></div>';
+      return;
+    }
+    var now = R.sydneyNow();
+    host.innerHTML = '<div class="grid">' + units.map(function(u){
+      return '<div class="gym"><h3>' + esc(u.name) + '</h3>'
+        + (u.address ? '<div class="addr">' + esc(u.address) + '</div>' : '')
+        + slotHtml(u, "Adults", now) + slotHtml(u, "Kids", now)
+        + '<a class="tt" target="_top" href="' + TIMETABLE_URL + '">View full timetable</a></div>';
+    }).join("") + '</div>';
+  }
+
+  function load(){
+    var h = { apikey:ANON, Authorization:"Bearer "+ANON };
+    // trial.html's exact two reads. public_timetable already drops hidden classes
+    // and those with no session left (192); ends_on is applied per day by the rules.
+    var tUrl = SUPA + "/rest/v1/public_timetable?select=class_id,unit_id,unit_name,day_of_week,day_name,start_time,start_time_raw,duration_minutes,audience,type_code,type_label,ends_on&order=day_of_week,start_time_raw";
+    var uUrl = SUPA + "/rest/v1/public_units?select=unit_id,legacy_id,unit_name,address,city,phone,email";
+    var day = R.sydneyNow().dateStr;
+    return Promise.all([
+      fetch(tUrl, { headers:h }).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }),
+      fetch(uUrl, { headers:h }).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
+    ]).then(function(res){
+      rows = Array.isArray(res[0]) ? res[0] : [];
+      units = bookableUnits(Array.isArray(res[1]) ? res[1] : []);
+      loadedFor = day;
+      render();
+    }).catch(function(){
+      if(loadedFor) return;   // keep showing the last good data
+      document.getElementById("gyms").innerHTML = '<div class="msg">We couldn\'t load the timetable. <a target="_top" href="' + TIMETABLE_URL + '">View the full timetable</a></div>';
+    });
+  }
+
+  // Every minute: recompute from the rows already loaded, so "Today 5:30 PM" goes
+  // once that class starts. Refetch only when the Sydney date has changed.
+  setInterval(function(){
+    if(!loadedFor) return;
+    if(R.sydneyNow().dateStr !== loadedFor) load(); else render();
+  }, 60000);
+
+  load();
+})();
+
+// Height reporter for the parent iframe (embedded mode only) — the schedule
+// embed's pattern, with its own message type so both iframes can live on one site.
+// Inert if nobody listens — this file adds NO message listener.
+(function(){
+  if(!document.documentElement.classList.contains('embedded')) return;
+  var lastH = -1;
+  function postHeight(){
+    var h = document.body.scrollHeight;
+    if(h === lastH) return;
+    lastH = h;
+    try{ parent.postMessage({ type: 'mybjj-next-class-height', height: h }, '*'); }catch(e){}
+  }
+  if(window.ResizeObserver){ new ResizeObserver(postHeight).observe(document.body); }
+  if(window.requestAnimationFrame) requestAnimationFrame(postHeight); else postHeight();
+})();
+</script>
+</body>
+</html>
