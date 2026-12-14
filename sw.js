@@ -1,4 +1,4 @@
-const CACHE = 'mybjj-v679';
+const CACHE = 'mybjj-v680';
 const STATIC = [
   '/', '/index.html', '/manifest.json',
   '/icon-192.png', '/icon-512.png',

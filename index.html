@@ -953,6 +953,10 @@ svg.rp-svg{display:block;width:100%;height:auto;overflow:visible}
 .rp-dash{display:inline-block;width:18px;border-top:1.5px dashed var(--text2);flex:none}
 .rp-sw{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none;background:currentColor}
 .rp-sw.rp-stubk{background:var(--border2);height:4px}
+.rp-kls{margin-top:8px;display:flex;flex-direction:column;gap:3px}
+.rp-kl{display:flex;align-items:baseline;gap:7px;font-size:12px;line-height:1.35;color:var(--text2)}
+.rp-kl b{font-weight:600;color:var(--text)}
+.rp-kl i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none;transform:translateY(-1px)}
 .rp-lg-hol{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid currentColor;box-sizing:border-box;flex:none}
 .rp-rk{position:relative;--lw:44%;--vw:40px}
 .rp-rkh,.rp-rkr{display:grid;grid-template-columns:var(--lw) minmax(0,1fr);align-items:center}
@@ -18020,6 +18024,8 @@ function _repClassStats(f,B){
   }));
 }
 function _repByAvgDesc(a,b){return (b.avg||0)-(a.avg||0)||b.held-a.held||String(a.id).localeCompare(String(b.id));}
+// A teacher's point that stands on fewer classes than this is drawn hollow and dotted.
+const REP_TCH_MIN=3;
 // Per teacher, by who TAUGHT (taught_by): sessions taught, average people per
 // session, average per bucket. Ordered by sessions taught.
 function _repTeacherStats(f,B){
@@ -18033,7 +18039,8 @@ function _repTeacherStats(f,B){
   });
   return [...by.values()].map(o=>{
     const st=f.ix.staff.get(o.id);
-    return {id:o.id,name:(st&&st.full_name)||'',held:o.held,avg:o.ppl/o.held,lo:o.lo,hi:o.hi,series:o.sum.map((x,i)=>o.cnt[i]?x/o.cnt[i]:null)};
+    return {id:o.id,name:(st&&st.full_name)||'',held:o.held,avg:o.ppl/o.held,lo:o.lo,hi:o.hi,series:o.sum.map((x,i)=>o.cnt[i]?x/o.cnt[i]:null),
+      cnt:o.cnt.slice(),few:o.cnt.map(c=>c>0&&c<REP_TCH_MIN)};
   }).sort((a,b)=>b.held-a.held||a.name.localeCompare(b.name));
 }
 // One class over the range: every session and every gap in date order, and the
@@ -18199,7 +18206,7 @@ function _repSelPrune(s,valid,def){
 // Compare series: one per filled slot, values picked at the drawn buckets.
 function _repCompare(items,slots,idx){
   const by=new Map(items.map(x=>[x.id,x]));
-  return slots.map((id,k)=>{const x=id!=null?by.get(id):null;return x?{id:id,slot:k,x:x,v:idx.map(i=>x.series[i])}:null;}).filter(Boolean);
+  return slots.map((id,k)=>{const x=id!=null?by.get(id):null;return x?{id:id,slot:k,x:x,v:idx.map(i=>x.series[i]),n:x.cnt?idx.map(i=>x.cnt[i]):null,few:x.few?idx.map(i=>x.few[i]):null}:null;}).filter(Boolean);
 }
 // The Attendance chart's exception mark: a bucket where under 80% of the expected
 // classes had attendance marked.
@@ -18240,7 +18247,9 @@ function _repCsvTchLineRows(f,B,idx,tid){
   return [['Start','Average people per class','Classes taught']].concat(idx.map(i=>[B.list[i].start,cnt[i]?_repR1(sum[i]/cnt[i]):'',cnt[i]]));
 }
 function _repCsvCmpRows(B,idx,ser,name){
-  return [['Start'].concat(ser.map(s=>name(s.x)))].concat(idx.map((i,j)=>[B.list[i].start].concat(ser.map(s=>s.v[j]==null?'':_repR1(s.v[j])))));
+  // teachers (s.n set) add "<name> classes" after their own column
+  return [['Start'].concat(...ser.map(s=>s.n?[name(s.x),name(s.x)+' classes']:[name(s.x)]))]
+    .concat(idx.map((i,j)=>[B.list[i].start].concat(...ser.map(s=>{const a=s.v[j]==null?'':_repR1(s.v[j]);return s.n?[a,s.n[j]]:[a];}))));
 }
 // </rep-pure>
 
@@ -18372,7 +18381,7 @@ function _repPath(pts,isPart){
 // x of their bucket in the SVG, and show a vertical guide there. Mouse: hover.
 // Touch: tap shows; tap elsewhere hides. Rows and timetable cells that also open
 // a page (data-key) open on the second tap on touch, on click with a mouse.
-let _repTipKey=null,_repPtr='mouse',_repTipOn=false;
+let _repTipKey=null,_repPtr='mouse',_repTipOn=false,_repScrub=null,_repTipCur=null;
 function _repTipEl(){
   let t=document.getElementById('rp-tip');
   if(!t){t=document.createElement('div');t.id='rp-tip';t.className='rp-tip';t.setAttribute('role','tooltip');document.body.appendChild(t);}
@@ -18384,15 +18393,16 @@ function _repTipEl(){
   return t;
 }
 function _repTipHide(){
-  _repTipKey=null;
+  _repTipKey=null;_repTipCur=null;_repScrub=null;
   if(typeof document==='undefined')return;
   const t=document.getElementById('rp-tip');if(t)t.style.display='none';
   document.querySelectorAll('.rp-guide').forEach(g=>{g.style.display='none';});
 }
 function _repTipShow(el){
   const t=_repTipEl();
-  t.innerHTML=el.getAttribute('data-tip')||'';t.style.display='block';
-  _repTipKey=el.getAttribute('data-key')||null;
+  // touch only: rows and cells that open a page say how (second tap, see repTap)
+  t.innerHTML=(el.getAttribute('data-tip')||'')+(_repPtr!=='mouse'&&el.hasAttribute('data-key')?'<div class="rp-tx">Tap again to open</div>':'');t.style.display='block';
+  _repTipKey=el.getAttribute('data-key')||null;_repTipCur=el;
   const tw=t.offsetWidth,th=t.offsetHeight,vw=window.innerWidth;
   let left,top;
   const gx=el.getAttribute('data-gx'),svg=el.ownerSVGElement;
@@ -18414,8 +18424,34 @@ function _repTipShow(el){
   }
   t.style.left=Math.max(8,Math.min(vw-tw-8,left))+'px';t.style.top=Math.max(8,top)+'px';
 }
-function repTipMove(e){if(e.pointerType&&e.pointerType!=='mouse')return;const el=e.target.closest&&e.target.closest('[data-tip]');if(el)_repTipShow(el);else _repTipHide();}
-function repTipDown(e){_repPtr=e.pointerType||'mouse';if(_repPtr==='mouse')return;const el=e.target.closest&&e.target.closest('[data-tip]');if(el&&!el.hasAttribute('data-key'))_repTipShow(el);}
+// The hit column nearest to clientX inside a chart host (touch keeps the pointer
+// captured by the element first touched, so e.target cannot be used to scrub).
+function _repHitAt(host,x){
+  let best=null,bd=1e9;
+  host.querySelectorAll('.rp-hit').forEach(h=>{const r=h.getBoundingClientRect(),d=Math.abs(r.left+r.width/2-x);if(d<bd){bd=d;best=h;}});
+  return best;
+}
+function repTipMove(e){
+  if(!e.pointerType||e.pointerType==='mouse'){
+    const was=_repPtr;_repPtr='mouse';
+    const el=e.target.closest&&e.target.closest('[data-tip]');if(el){if(el!==_repTipCur||was!=='mouse')_repTipShow(el);}else _repTipHide();
+    return;
+  }
+  // touch scrub: a finger down on a line chart moving sideways (.rp-plot is
+  // touch-action:pan-y, so a vertical move scrolls the page and cancels this)
+  if(_repScrub&&_repScrub===e.currentTarget){const h=_repHitAt(_repScrub,e.clientX);if(h&&h!==_repTipCur)_repTipShow(h);}
+}
+function repTipDown(e){
+  _repPtr=e.pointerType||'mouse';if(_repPtr==='mouse')return;
+  const host=e.currentTarget;
+  if(host&&host.classList&&host.classList.contains('rp-plot')){_repScrub=host;const h=_repHitAt(host,e.clientX);if(h)_repTipShow(h);return;}
+  const el=e.target.closest&&e.target.closest('[data-tip]');if(el&&!el.hasAttribute('data-key'))_repTipShow(el);
+}
+// Finger lifted or the browser took the gesture: stop scrubbing, keep the tooltip.
+function repTipUp(){_repScrub=null;}
+// Leaving the chart hides the tooltip for a mouse only (a touch pointer "leaves"
+// as the finger lifts, and the tooltip must stay until a tap elsewhere).
+function repTipLeave(e){if(!e.pointerType||e.pointerType==='mouse')_repTipHide();}
 function repTipHide(){_repTipHide();}
 function repTap(e,k,id){
   const el=e.currentTarget;
@@ -18423,11 +18459,11 @@ function repTap(e,k,id){
   _repTipHide();
   if(k==='t')repOpenTeacher(id);else repOpenClass(id);
 }
-const REP_HOST=' onpointermove="repTipMove(event)" onpointerdown="repTipDown(event)" onpointerleave="repTipHide()"';
+const REP_HOST=' onpointermove="repTipMove(event)" onpointerdown="repTipDown(event)" onpointerup="repTipUp()" onpointercancel="repTipUp()" onpointerleave="repTipLeave(event)"';
 // Tooltip body: the heading, then every series highest first.
 function _repTipHtml(label,items,extra){
   return '<b>'+escHtml(label)+'</b>'+items.slice().sort((a,b)=>(b.v==null?-1:b.v)-(a.v==null?-1:a.v))
-    .map(x=>'<div><i class="rp-k'+x.k+'"></i>'+escHtml(x.l)+': '+(x.v==null?'no class':x.d?_repR1(x.v):Math.round(x.v))+'</div>').join('')
+    .map(x=>'<div><i class="rp-k'+x.k+'"></i>'+(x.nol?'':escHtml(x.l)+': ')+(x.v==null?'no class':(x.d?_repR1(x.v):Math.round(x.v))+(x.c?' · '+x.c+(x.c===1?' class':' classes'):''))+'</div>').join('')
     +(extra?'<div class="rp-tx">'+escHtml(extra)+'</div>':'');
 }
 // Line chart (Attendance, Compare, the teacher page). o.series: {k (colour slot),
@@ -18451,8 +18487,9 @@ function _repLineSvg(o){
     if(!pts.length)return;
     g+='<g class="rp-k'+s.k+'">';
     if(s.wash&&pts.length>1)g+='<polygon class="rp-wash" points="'+_repF(pts[0].x)+','+_repF(Y(0))+' '+pts.map(p=>_repF(p.x)+','+_repF(p.y)).join(' ')+' '+_repF(pts[pts.length-1].x)+','+_repF(Y(0))+'"/>';
-    g+=_repPath(pts,part);
-    const hol=i=>part(i)||!!(s.hol&&s.hol[i]);
+    const sp=i=>part(i)||!!(s.dash&&s.dash[i]);
+    g+=_repPath(pts,sp);
+    const hol=i=>sp(i)||!!(s.hol&&s.hol[i]);
     pts.forEach((p,k)=>{const last=k===pts.length-1;if(hol(p.i))g+='<circle class="rp-hol" cx="'+_repF(p.x)+'" cy="'+_repF(p.y)+'" r="'+(last?4:3.5)+'"/>';else if(last)g+='<circle class="rp-end" cx="'+_repF(p.x)+'" cy="'+_repF(p.y)+'" r="4"/>';});
     g+='</g>';
     const e=pts[pts.length-1];ends.push({x:e.x,y:e.y,v:e.v,l:s.l});
@@ -18465,7 +18502,7 @@ function _repLineSvg(o){
   const slot=n>1?(W-LP-RP)/(n-1):(W-LP-RP);
   o.B.list.forEach((b,j)=>{
     const x0=Math.max(0,X(j)-slot/2),x1=Math.min(W,X(j)+slot/2);
-    const tip=_repTipHtml(_repTipLabel(b,o.B.grain),o.series.map(s=>({k:s.k,l:s.l,v:s.v[j],d:o.dec})),o.tip?o.tip(j):'');
+    const tip=_repTipHtml(_repTipLabel(b,o.B.grain),o.series.map(s=>({k:s.k,l:s.l,v:s.v[j],d:o.dec,c:s.n?s.n[j]:null,nol:s.nol})),o.tip?o.tip(j):'');
     g+='<rect class="rp-hit" x="'+_repF(x0)+'" y="0" width="'+_repF(x1-x0)+'" height="'+(H-BP+4)+'" data-gx="'+_repF(X(j))+'" data-tip="'+escAttr(tip)+'"/>';
   });
   return g+'</svg>';
@@ -18533,12 +18570,20 @@ function _repStats(v){if(!v._st)v._st=_repClassStats(v.f,v.B);return v._st;}
 function _repTStats(v){if(!v._ts)v._ts=_repTeacherStats(v.f,v.B);return v._ts;}
 function _repClsSub(v,row){return _repDayTime(row)+' · '+_repUnitName(v.ix,row&&row.unit_id);}
 function _repClsTip(v,c){return '<b>'+escHtml(_repClsName(c.row))+'</b>'+escHtml(_repClsSub(v,c.row))+'<div>'+_repF(c.avg||0)+' people on average</div><div>'+c.held+(c.held===1?' class':' classes')+' held</div>'+(c.lo!=null?'<div>lowest '+c.lo+', highest '+c.hi+'</div>':'');}
+// What the two Attendance series mean: the page key and the share image both read
+// this (series colour slot, name, explanation; the last word follows the grain).
+function _repAttKey(grain){
+  const w=_repGrainWord(grain);
+  return [{k:0,n:'attendances',t:'every class a student attended'},{k:1,n:'different students',t:'students who trained at least once that '+w}];
+}
+const REP_FEW_LG={t:'hol',k:'n',l:'hollow point: fewer than '+REP_TCH_MIN+' classes'};
 function _repData(v,key){
   const r=v.r,word=_repGrainWord(v.grain),idx=_repDrawn(v.B,v.ix),Bd=_repPickB(v.B,idx),rng=_repRangeLabel(v.ix.from,v.ix.to);
   if(key==='att'){
     const vis=_repVisits(v.f,v.B),ppl=_repPeople(v.f,v.B),m=_repMarked(v.f,v.B),low=idx.map(i=>_repLowMark(m.share[i]));
     return {key:key,kind:'line',title:'Attendance',cap:'per '+word,B:Bd,ends:true,dec:false,
       series:[{k:0,l:'attendances',v:idx.map(i=>vis[i]),hol:low,wash:true},{k:1,l:'different students',v:idx.map(i=>ppl[i])}],
+      akey:_repAttKey(v.grain),
       tip:j=>low[j]?m.gaps[idx[j]]+' of '+(m.held[idx[j]]+m.gaps[idx[j]])+' classes not marked':'',
       legend:low.some(Boolean)?[{t:'hol',k:0,l:word+' with many classes not marked'}]:[],
       csv:_repCsvAttRows(v.f,v.B,idx)};
@@ -18568,8 +18613,8 @@ function _repData(v,key){
     const name=_repStaffName(v.ix,r.tch)||'Teacher',first=name.split(/\s+/)[0]||name;
     if(key==='tl'){
       const t=_repTStats(v).find(x=>x.id===r.tch);
-      return {key:key,kind:'line',title:'People per class',cap:word+' by '+word,ititle:name,B:Bd,dec:true,avg:v.avg,legend:[],t:t,
-        series:t?[{k:0,l:name,v:idx.map(i=>t.series[i]),wash:true}]:[],csv:_repCsvTchLineRows(v.f,v.B,idx,r.tch)};
+      return {key:key,kind:'line',title:'People per class',cap:word+' by '+word,ititle:name,B:Bd,dec:true,avg:v.avg,t:t,legend:t&&idx.some(i=>t.few[i])?[REP_FEW_LG]:[],
+        series:t?[{k:0,l:name,nol:true,v:idx.map(i=>t.series[i]),n:idx.map(i=>t.cnt[i]),hol:idx.map(i=>t.few[i]),dash:idx.map(i=>t.few[i]),wash:true}]:[],csv:_repCsvTchLineRows(v.f,v.B,idx,r.tch)};
     }
     const mine=_repTeacherClasses(_repStats(v),r.tch);
     return {key:key,kind:'rank',title:'Classes on '+first+'\'s schedule',cap:'average people per class · '+rng,icap:'average people per class',ititle:name,avg:v.avg,all:true,word:'classes',
@@ -18583,7 +18628,7 @@ function _repData(v,key){
   const nm=isT?(x=>x.name||'Teacher'):(x=>_repClsShort(x.row));
   const ser=_repCompare(items,sel,idx);
   return {key:key,kind:'line',title:isT?'Compare teachers':'Compare classes',cap:'people per class, '+word+' by '+word,B:Bd,dec:true,avg:v.avg,
-    isT:isT,sel:sel,ser:ser,nm:nm,series:ser.map(s=>({k:s.slot,l:nm(s.x),v:s.v})),legend:[],
+    isT:isT,sel:sel,ser:ser,nm:nm,series:ser.map(s=>({k:s.slot,l:nm(s.x),v:s.v,n:s.n,hol:s.few,dash:s.few})),legend:ser.some(s=>s.few&&s.few.some(Boolean))?[REP_FEW_LG]:[],
     csv:_repCsvCmpRows(v.B,idx,ser,nm)};
 }
 
@@ -18625,6 +18670,7 @@ function _repLineCard(v,d,sz,cls){
     if(!d.ser.length)return h+'<div class="rp-meta">Nothing to compare in these dates.</div></div>';
   }
   h+='<div class="rp-plot"'+REP_HOST+'>'+_repLineSvg({W:W,H:H,RP:d.ends?sz.RP:14,B:d.B,label:d.title+' '+d.cap,series:d.series,avg:d.avg,ends:d.ends,dec:d.dec,tip:d.tip})+'</div>';
+  if(d.akey)h+='<div class="rp-kls">'+d.akey.map(x=>'<div class="rp-kl"><i class="rp-k'+x.k+'"></i><span><b>'+escHtml(x.n)+'</b>: '+escHtml(x.t)+'</span></div>').join('')+'</div>';
   if(d.legend.length)h+='<div class="rp-key">'+d.legend.map(x=>'<span class="rp-lg-hol rp-k'+x.k+'"></span><span>'+escHtml(x.l)+'</span>').join('')+'</div>';
   return h+'</div>';
 }
@@ -18703,7 +18749,8 @@ function _rRepTeacher(v){
   const sz=_repSize(true),dl=_repData(v,'tl'),dr=_repData(v,'tr'),t=dl.t,name=dl.ititle;
   let body='<div class="rp-meta">'+(t?t.held+(t.held===1?' class':' classes')+' taught · ':'')+_repCtxLine(v)+'</div>';
   if(t)body+='<div class="card">'+_repCardHead(dl)+'<div class="rp-plot"'+REP_HOST+'>'
-    +_repLineSvg({W:sz.W,H:sz.W>500?220:180,RP:14,B:dl.B,avg:dl.avg,dec:true,label:'People per class taught by '+name,series:dl.series})+'</div></div>';
+    +_repLineSvg({W:sz.W,H:sz.W>500?220:180,RP:14,B:dl.B,avg:dl.avg,dec:true,label:'People per class taught by '+name,series:dl.series})+'</div>'
+    +(dl.legend.length?'<div class="rp-key">'+dl.legend.map(x=>'<span class="rp-lg-hol rp-k'+x.k+'"></span><span>'+escHtml(x.l)+'</span>').join('')+'</div>':'')+'</div>';
   else body+='<div class="card" style="font-size:13px;color:var(--text2)">No classes taught in these dates.</div>';
   if(dr.rows.length)body+='<div class="card">'+_repCardHead(dr)+_repRankHtml(dr.rows,{key:'c',avg:v.avg,all:true})+'</div>';
   return _repPage(name,'repCloseTeacher()',body);
@@ -18888,7 +18935,7 @@ function _repImgData(v,d){
     meta:(det?d.title+(d.key==='tl'?' · '+d.cap:'')+' · ':'')+_repCtxPlain(v)+(!det&&d.kind==='line'?' · per '+_repGrainWord(v.grain):''),legend:[]};
   if(d.kind==='line'){
     o.B=d.B;o.series=d.series;o.avg=d.avg;o.ends=!!d.ends;o.dec=d.dec;
-    o.legend=d.series.map(s=>({t:'dot',k:s.k,l:s.l})).concat(d.legend);
+    o.legend=(d.akey?d.akey.map(x=>({t:'dot',k:x.k,l:x.n+': '+x.t,full:true})):d.series.map(s=>({t:'dot',k:s.k,l:s.l}))).concat(d.legend);
     if(d.avg!=null)o.legend.push({t:'dash',l:'average '+_repR1(d.avg)});
   }else if(d.kind==='rank'){
     o.rows=d.all?d.rows:d.rows.slice(0,_repWide()?10:8);o.max=Math.max(d.avg||0,...d.rows.map(r=>r.avg||0),1);o.avg=d.avg;
@@ -18904,12 +18951,18 @@ function _repImgData(v,d){
   }
   return o;
 }
+// Legend layout for the image: a full item takes its own line, others pair up.
+function _repLegRows(lg){
+  let row=0,col=0;
+  const pos=lg.map(it=>{if(it.full||col===2){if(col>0)row++;col=0;}const p={row:row,col:col};if(it.full){row++;col=0;}else col++;return p;});
+  return {pos:pos,rows:row+(col>0?1:0)};
+}
 function _repShareH(d){
   let h=24+82;
   if(d.kind==='line'||d.kind==='bars')h+=250;
   else if(d.kind==='rank')h+=20+d.rows.length*34;
   else d.tt.grids.forEach(g=>{h+=22+18+g.rows.length*26+10;});
-  return h+12+Math.ceil(d.legend.length/2)*20+20;
+  return h+12+_repLegRows(d.legend).rows*20+20;
 }
 async function _repShareRender(d){
   await Promise.all(['400 12px Barlow','600 12px Barlow','700 12px Barlow','700 22px "Barlow Condensed"'].map(f=>document.fonts.load(f).catch(()=>null)));
@@ -18932,14 +18985,15 @@ function _repDrawShare(ctx,d,W,H){
   else y=_repCvGrid(ctx,d,X0,y,CW,P);
   // legend, two per line
   y+=12;ctx.font='400 11px '+BR;
+  const LG=_repLegRows(d.legend);
   d.legend.forEach((it,i)=>{
-    const x=X0+(i%2)*(CW/2),yy=y+Math.floor(i/2)*20;
+    const x=X0+LG.pos[i].col*(CW/2),yy=y+LG.pos[i].row*20;ctx.font='400 11px '+BR;
     if(it.t==='dot'){ctx.fillStyle=P.k[it.k];ctx.beginPath();ctx.arc(x+5,yy-4,4.5,0,Math.PI*2);ctx.fill();}
-    else if(it.t==='hol'){ctx.fillStyle=P.bg;ctx.strokeStyle=P.k[it.k];ctx.lineWidth=2;ctx.beginPath();ctx.arc(x+5,yy-4,4,0,Math.PI*2);ctx.fill();ctx.stroke();}
+    else if(it.t==='hol'){ctx.fillStyle=P.bg;ctx.strokeStyle=P.k[it.k]||P.text2;ctx.lineWidth=2;ctx.beginPath();ctx.arc(x+5,yy-4,4,0,Math.PI*2);ctx.fill();ctx.stroke();}
     else if(it.t==='dash'){ctx.strokeStyle=P.text2;ctx.lineWidth=1.5;ctx.setLineDash([5,3]);ctx.beginPath();ctx.moveTo(x,yy-4);ctx.lineTo(x+16,yy-4);ctx.stroke();ctx.setLineDash([]);}
     else if(it.t==='stub'){ctx.fillStyle=P.stub;ctx.fillRect(x,yy-6,12,4);}
     else if(it.t==='heat'){for(let k=1;k<=5;k++){ctx.fillStyle=P.h[k];ctx.fillRect(x+(k-1)*7,yy-8,6,8);}}
-    ctx.fillStyle=P.text2;ctx.textAlign='left';ctx.fillText(it.l,x+(it.t==='heat'?40:it.t==='txt'?0:22),yy);
+    const lx=x+(it.t==='heat'?40:it.t==='txt'?0:22);ctx.fillStyle=P.text2;ctx.textAlign='left';ctx.fillText(_lbShareFit(ctx,it.l,'400',11,9,BR,(it.full?CW:CW/2)-(lx-x)-4),lx,yy);
   });
 }
 function _repCvLine(ctx,d,x0,y0,w,h,P){
@@ -18959,10 +19013,11 @@ function _repCvLine(ctx,d,x0,y0,w,h,P){
     if(!pts.length)return;
     if(s.wash&&pts.length>1){ctx.save();ctx.globalAlpha=.1;ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(pts[0].x,Y(0));pts.forEach(p=>ctx.lineTo(p.x,p.y));ctx.lineTo(pts[pts.length-1].x,Y(0));ctx.closePath();ctx.fill();ctx.restore();}
     ctx.strokeStyle=c;ctx.lineJoin='round';ctx.lineCap='round';
-    for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],dot=b.i!==a.i+1||part(a.i)||part(b.i);
+    const sp=i=>part(i)||!!(s.dash&&s.dash[i]);
+    for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],dot=b.i!==a.i+1||sp(a.i)||sp(b.i);
       ctx.save();if(dot){ctx.setLineDash([2,3]);ctx.globalAlpha=.6;ctx.lineWidth=1.5;}else ctx.lineWidth=2;
       ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.restore();}
-    pts.forEach((p,k)=>{const last=k===pts.length-1,hol=part(p.i)||!!(s.hol&&s.hol[p.i]);
+    pts.forEach((p,k)=>{const last=k===pts.length-1,hol=sp(p.i)||!!(s.hol&&s.hol[p.i]);
       if(!hol&&!last)return;ctx.beginPath();ctx.arc(p.x,p.y,last?4:3.5,0,Math.PI*2);
       ctx.fillStyle=hol?P.bg:c;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=hol?c:P.bg;ctx.stroke();});
     const e=pts[pts.length-1];ends.push({x:e.x,y:e.y,v:e.v,l:s.l});
