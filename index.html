@@ -18947,7 +18947,28 @@ function repOpenExport(){
   render();
 }
 function repCloseExport(){const r=_repSt();r.exp=null;render();}
-function repExport(k){const e=S.rep&&S.rep.exp;const x=e&&e[k];if(x)_shareFileNow(x.file,x.name);}
+// Every report export goes through here (not _shareFileNow, which is the
+// leaderboard's phone-first share). Mouse device (no touch pointer): always a
+// download. Touch device: the share sheet when it can take the file, a download if
+// the share is refused (a cancel stays a cancel). Neither possible: a toast. The
+// share call stays synchronous inside the tap (files are built when the sheet opens).
+function _repTouch(){try{return !!(window.matchMedia&&window.matchMedia('(hover: none) and (pointer: coarse)').matches);}catch(_){return false;}}
+function _repDeliver(file,name){
+  const fail=e=>{if(e)console.warn('[mybjj] report export:',e);showSaveToast2('Couldn\'t export the file.','error');};
+  const dl=()=>{try{if(!(window.URL&&URL.createObjectURL))throw new Error('no download');_downloadFile(file,name);}catch(e){fail(e);}};
+  if(!file){fail();return;}
+  if(_repTouch()){
+    const data={files:[file]};let can=false;
+    try{can=!!(navigator.share&&navigator.canShare&&navigator.canShare(data));}catch(_){can=false;}
+    if(can){
+      let pr;try{pr=navigator.share(data);}catch(e){console.warn('[mybjj] share:',e);dl();return;}
+      if(pr&&pr.catch)pr.catch(e=>{if(e&&e.name==='AbortError')return;console.warn('[mybjj] share:',e);dl();});
+      return;
+    }
+  }
+  dl();
+}
+function repExport(k){const e=S.rep&&S.rep.exp;const x=e&&e[k];if(x)_repDeliver(x.file,x.name);}
 function _repLine(title,sub,act){return '<div class="erow"><div style="flex:1;min-width:0;font-size:14px;color:var(--text)">'+title+'<div style="font-size:12px;color:var(--text2);margin-top:1px">'+sub+'</div></div>'+act+'</div>';}
 function _rRepExport(v){
   const e=v.r.exp;
@@ -18971,13 +18992,13 @@ function repOpenMenu(key){
   }).catch(function(e){console.warn('[mybjj] chart image:',e);if(r.menu&&r.menu.tok===tok){r.menu.err='Couldn\'t make the image.';render();}});
 }
 function repCloseMenu(){const r=_repSt();r.menu=null;render();}
-function repMenuImg(){const m=S.rep&&S.rep.menu;if(m&&m.img)_shareFileNow(m.img,m.imgName);}
-function repMenuCsv(){const m=S.rep&&S.rep.menu;if(m&&m.csv)_shareFileNow(m.csv,m.csvName);}
+function repMenuImg(){const m=S.rep&&S.rep.menu;if(m&&m.img)_repDeliver(m.img,m.imgName);}
+function repMenuCsv(){const m=S.rep&&S.rep.menu;if(m&&m.csv)_repDeliver(m.csv,m.csvName);}
 function _rRepMenu(){
-  const m=S.rep.menu,ready=!!m.img;
+  const m=S.rep.menu,ready=!!m.img,tch=_repTouch();
   const unit={cs:'one row per class, held or not marked',cm:'one row per month',tl:'one row per '+_repGrainWord(_repView().grain),tr:'one row per class',att:'one row per '+_repGrainWord(_repView().grain),tt:'one row per class',rc:'one row per class',rt:'one row per teacher',cc:'one row per '+_repGrainWord(_repView().grain)+', one column per class',ct:'one row per '+_repGrainWord(_repView().grain)+', one column per teacher'}[m.key];
   return _repSheet('repCloseMenu()',m.title,m.cap,
-    '<div class="ef">'+_repLine('Share image',ready?'A picture of this chart':escHtml(m.err||'Making the image…'),'<button class="bsm" onclick="repMenuImg()"'+(ready?'':' disabled')+'>Share</button>')
+    '<div class="ef">'+_repLine(tch?'Share image':'Download image',ready?'A picture of this chart':escHtml(m.err||'Making the image…'),'<button class="bsm" onclick="repMenuImg()"'+(ready?'':' disabled')+'>'+(tch?'Share':'Download')+'</button>')
     +_repLine('Export CSV','This chart\'s numbers, '+unit,'<button class="bsm" onclick="repMenuCsv()"'+(m.csv?'':' disabled')+'>CSV</button>')+'</div>',
     '<button class="bsm" onclick="repCloseMenu()">Cancel</button>');
 }
