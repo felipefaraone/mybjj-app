@@ -940,7 +940,8 @@ button.trc-b:active .trc-d{transform:scale(.96)}
 .rp-pk:disabled{opacity:.45;cursor:default}
 .rp-cb{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--border2);flex:none;display:flex;align-items:center;justify-content:center}
 .rp-cb.on{background:currentColor;border-color:currentColor}.rp-cb.on svg{color:var(--rep-on-accent)}
-svg.rp-svg{display:block;width:100%;height:auto;overflow:visible}
+/* charts are drawn at the plot box's real width (_repFit), never stretched */
+svg.rp-svg{display:block;overflow:visible}
 .rp-plot{touch-action:pan-y}
 .rp-svg text{font-family:'Barlow',sans-serif}
 .rp-grid{stroke:var(--border);stroke-width:1}
@@ -948,7 +949,7 @@ svg.rp-svg{display:block;width:100%;height:auto;overflow:visible}
 .rp-tv{fill:var(--text);font-size:11.5px;font-weight:700}
 .rp-tl{fill:var(--text2);font-size:10px}
 .rp-avg{stroke:var(--text2);stroke-width:1.5;stroke-dasharray:6 4;opacity:.7;fill:none}
-.rp-avl{paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round}
+.rp-avl{paint-order:stroke;stroke:var(--card);stroke-width:5px;stroke-linejoin:round}
 .rp-guide{stroke:var(--text2);stroke-width:1;opacity:.6}
 .rp-hit{fill:transparent;pointer-events:all;cursor:default}
 .rp-k0{color:var(--blue)}.rp-k1{color:var(--rep-s2)}.rp-k2{color:var(--rep-p3)}.rp-k3{color:var(--rep-p4)}.rp-k4{color:var(--rep-p5)}.rp-cv{color:var(--rep-cover)}
@@ -18508,11 +18509,25 @@ function _repLineSvg(o){
   const nice=_repNice(Math.max(1,...vals));
   const X=i=>LP+(n>1?i/(n-1)*(W-LP-RP):(W-LP-RP)/2),Y=y=>H-BP-y/nice.top*(H-BP-TP);
   const part=i=>!o.B.list[i].complete;
-  let g='<svg class="rp-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+escAttr(o.label||'')+'">';
+  let g='<svg class="rp-svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+escAttr(o.label||'')+'">';
   for(let t=0;t<=nice.top+1e-9;t+=nice.step)g+='<line class="rp-grid" x1="'+LP+'" x2="'+(W-RP)+'" y1="'+_repF(Y(t))+'" y2="'+_repF(Y(t))+'"/><text class="rp-ax" x="'+(LP-6)+'" y="'+_repF(Y(t)+3.5)+'" text-anchor="end">'+Math.round(t)+'</text>';
   const xl=_repXLabels(o.B);let lastX=-99;
   xl.forEach((l,i)=>{if(l&&X(i)-lastX>=26){g+='<text class="rp-ax" x="'+_repF(X(i))+'" y="'+(H-6)+'" text-anchor="'+(n>1&&i===0?'start':'middle')+'">'+l+'</text>';lastX=X(i);}});
-  if(o.avg!=null)g+='<line class="rp-avg" x1="'+LP+'" x2="'+(W-RP)+'" y1="'+_repF(Y(o.avg))+'" y2="'+_repF(Y(o.avg))+'"/><text class="rp-tl rp-avl" x="'+(W-RP)+'" y="'+_repF(Y(o.avg)-4)+'" text-anchor="end">average '+_repR1(o.avg)+'</text>';
+  // The average's name, on the card colour, drawn before the series so it never
+  // covers a line, dot or end value. Spot: the left end just above the line; if a
+  // series runs through that spot, just below; then the same two sliding right,
+  // keeping clear of the end dots. The first spot no line crosses wins, else the
+  // one the fewest lines cross.
+  if(o.avg!=null){
+    const ya=Y(o.avg),txt='average '+_repR1(o.avg),lw=txt.length*5.3+4;
+    const lines=o.series.map(s=>{const p=[];s.v.forEach((y,i)=>{if(y!=null)p.push([X(i),Y(y)]);});return p;});
+    const busy=(x0,top,bot)=>lines.filter(p=>p.some((a,k)=>{const b=p[k+1]||a,lo=Math.max(x0-4,Math.min(a[0],b[0])),hi=Math.min(x0+lw+4,Math.max(a[0],b[0]));
+      for(let x=lo;x<=hi;x+=2){const y=b[0]===a[0]?a[1]:a[1]+(x-a[0])/(b[0]-a[0])*(b[1]-a[1]);if(y>top-4&&y<bot+4)return true;}return false;})).length;
+    let at=null,best=1e9;
+    for(let x0=LP+4;best&&x0+lw<=W-RP-12;x0+=24)[[ya-14,ya-2,ya-5],[ya+2,ya+14,ya+12]].forEach(c=>{if(!best)return;const n=busy(x0,c[0],c[1]);if(n<best){best=n;at=[x0,c[2]];}});
+    if(!at)at=[LP+4,ya-5];
+    g+='<line class="rp-avg" x1="'+LP+'" x2="'+(W-RP)+'" y1="'+_repF(ya)+'" y2="'+_repF(ya)+'"/><text class="rp-tl rp-avl" x="'+_repF(at[0])+'" y="'+_repF(at[1])+'">'+txt+'</text>';
+  }
   g+='<line class="rp-guide" x1="0" x2="0" y1="'+TP+'" y2="'+(H-BP)+'" style="display:none"/>';
   const ends=[];
   o.series.forEach(s=>{
@@ -18549,7 +18564,7 @@ function _repSessSvg(items,avg,W,H){
   const vals=items.filter(x=>x.n!=null).map(x=>x.n);
   const nice=_repNice(Math.max(avg||0,...vals,1)*1.05);
   const Y=y=>H-22-y/nice.top*(H-30);
-  let g='<svg class="rp-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="People in each class">';
+  let g='<svg class="rp-svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="People in each class">';
   for(let t=0;t<=nice.top+1e-9;t+=nice.step)g+='<line class="rp-grid" x1="'+LP+'" x2="'+(W-RP)+'" y1="'+_repF(Y(t))+'" y2="'+_repF(Y(t))+'"/><text class="rp-ax" x="'+(LP-6)+'" y="'+_repF(Y(t)+3.5)+'" text-anchor="end">'+Math.round(t)+'</text>';
   let pm=-1,lastX=-99,hits='';
   items.forEach((it,i)=>{
@@ -18568,7 +18583,7 @@ function _repSessSvg(items,avg,W,H){
 function _repColSvg(cols,W,H){
   const LP=34,RP=6,n=Math.max(1,cols.length),slot=(W-LP-RP)/n,bw=Math.min(24,Math.max(4,slot-8));
   const nice=_repNice(Math.max(1,...cols.map(c=>c.v||0))*1.1),Y=y=>H-22-y/nice.top*(H-40);
-  let g='<svg class="rp-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Average people per class by month">',hits='';
+  let g='<svg class="rp-svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Average people per class by month">',hits='';
   for(let t=0;t<=nice.top+1e-9;t+=nice.step)g+='<line class="rp-grid" x1="'+LP+'" x2="'+(W-RP)+'" y1="'+_repF(Y(t))+'" y2="'+_repF(Y(t))+'"/><text class="rp-ax" x="'+(LP-6)+'" y="'+_repF(Y(t)+3.5)+'" text-anchor="end">'+Math.round(t)+'</text>';
   cols.forEach((c,i)=>{
     const x=LP+slot*i+(slot-bw)/2,cx=x+bw/2;
@@ -18670,7 +18685,55 @@ function _repData(v,key){
 // ── the page ────────────────────────────────────────────────────────────────
 // Nominal chart widths (the SVG scales to its box): the tab column ~940 on desktop
 // (a half-width card ~520), a 640 page ~600, a phone ~340.
-function _repSize(page){const w=_repWide();return page&&w?{W:600,H:220,RP:62}:{W:w?1000:340,H:w?300:200,RP:REP_END_RP};}
+// Chart sizing, the one source for every report chart. Height is fixed per chart
+// and breakpoint ([phone, 900px+]); the width is the plot box's real width in CSS
+// px, measured after each render and on resize (_repFit), so text, strokes, dots
+// and paddings are the same pixels in every chart at every card width.
+const REP_CH_H={att:[200,300],cc:[200,300],ct:[200,300],tl:[180,220],cs:[200,220],cm:[170,170]};
+const _repPW={};   // last measured width per chart and breakpoint
+function _repDims(key){
+  const w=_repWide(),k=key+(w?'+':'');
+  return {W:_repPW[k]||(w?600:Math.max(240,(window.innerWidth||390)-64)),H:REP_CH_H[key][w?1:0]};
+}
+function _repMonthCols(cd){return cd.months.map(m=>{const dt=_repDt(m.start);return {l:REP_MON[dt.getUTCMonth()],full:REP_MONTH[dt.getUTCMonth()]+' '+dt.getUTCFullYear(),v:m.avg,part:!m.complete};});}
+// One chart's SVG at W x H, from the same data object the card, tooltips, share
+// image and CSV read.
+function _repDraw(v,key,W,H){
+  if(key==='cs'){const cd=_repData(v,'cs').cd;return _repSessSvg(cd.items,v.avg,W,H);}
+  if(key==='cm')return _repColSvg(_repMonthCols(_repData(v,'cs').cd),W,H);
+  const d=_repData(v,key);
+  if(key==='tl')return _repLineSvg({W:W,H:H,RP:14,B:d.B,avg:d.avg,dec:true,label:'People per class taught by '+d.ititle,series:d.series});
+  return _repLineSvg({W:W,H:H,RP:d.ends?REP_END_RP:14,B:d.B,label:d.title+' '+d.cap,series:d.series,avg:d.avg,ends:d.ends,dec:d.dec,tip:d.tip});
+}
+// The plot box: its height reserved, so the page never jumps while it is fitted.
+function _repPlot(v,key){
+  const z=_repDims(key);
+  return '<div class="rp-plot" data-ch="'+key+'" data-w="'+z.W+'" data-h="'+z.H+'" style="height:'+z.H+'px"'+REP_HOST+'>'+_repDraw(v,key,z.W,z.H)+'</div>';
+}
+// Redraw every plot whose box is not the size it was drawn at. Runs before paint
+// after each render (rAF in render) and, debounced, when a box changes width. Only
+// the SVG inside the box is replaced: no fetch, no page render; the box keeps its
+// tooltip handlers.
+let _repRO=null,_repObs=[],_repFitT=0;
+function _repFitSoon(){clearTimeout(_repFitT);_repFitT=setTimeout(_repFit,120);}
+function _repFit(){
+  const els=[...document.querySelectorAll('.rp-plot[data-ch]')];
+  if(els.length){
+    const v=_repView(),w=_repWide();
+    if(v)els.forEach(el=>{
+      const key=el.getAttribute('data-ch'),W=Math.floor(el.clientWidth),H=REP_CH_H[key][w?1:0];if(!W)return;
+      _repPW[key+(w?'+':'')]=W;
+      if(W===+el.getAttribute('data-w')&&H===+el.getAttribute('data-h'))return;
+      if(_repTipCur&&el.contains(_repTipCur))_repTipHide();
+      el.innerHTML=_repDraw(v,key,W,H);el.setAttribute('data-w',W);el.setAttribute('data-h',H);el.style.height=H+'px';
+    });
+  }
+  if(els.length===_repObs.length&&els.every((e,i)=>e===_repObs[i]))return;
+  _repObs=els;
+  if(typeof ResizeObserver==='undefined'){if(!_repRO){_repRO=true;window.addEventListener('resize',_repFitSoon);window.addEventListener('orientationchange',_repFitSoon);}return;}
+  if(!_repRO)_repRO=new ResizeObserver(_repFitSoon);
+  _repRO.disconnect();els.forEach(el=>_repRO.observe(el));
+}
 function _repGrainWord(g){return g==='month'?'month':g==='quarter'?'quarter':'week';}
 function _repGymWord(v){return v.f.unit?_repUnitName(v.ix,v.f.unit):'both gyms';}
 function _repCtxLine(v){return _repRangeLabel(v.ix.from,v.ix.to,true)+' · '+escHtml(_repGymWord(v))+' · '+_repAudLabel(v.f.aud).toLowerCase();}
@@ -18717,15 +18780,14 @@ function _repControls(v){
     +'<span class="rp-acts">'+_repActs(r)+'</span></div>'
     +'<div class="rp-fl">'+_repGymChips(v)+'<span style="width:6px"></span>'+_repAudChips(v)+'</div></div>';
 }
-function _repLineCard(v,d,sz,cls){
-  const W=sz.W,H=sz.H;
+function _repLineCard(v,d,cls){
   let h='<div class="card'+(cls?' '+cls:'')+'">'+_repCardHead(d);
   if(d.ser){
     h+='<div class="rp-fl" style="margin-bottom:8px">'+d.ser.map(s=>{const n=d.nm(s.x);return '<span class="achip2 rp-pc"><i class="rp-k'+s.slot+'"></i>'+escHtml(n)+'<button onclick="repSelDel(\''+(d.isT?'t':'c')+'\',\''+escAttr(s.id)+'\')" aria-label="'+escAttr('Remove '+n)+'">'+REP_X+'</button></span>';}).join('')
       +(d.ser.length<REP_SLOTS?'<button class="achip2 rp-add" onclick="repOpenPick(\''+(d.isT?'t':'c')+'\')">+ Add '+(d.isT?'teacher':'class')+'</button>':'')+'</div>';
     if(!d.ser.length)return h+'<div class="rp-meta">Nothing to compare in these dates.</div></div>';
   }
-  h+='<div class="rp-plot"'+REP_HOST+'>'+_repLineSvg({W:W,H:H,RP:d.ends?sz.RP:14,B:d.B,label:d.title+' '+d.cap,series:d.series,avg:d.avg,ends:d.ends,dec:d.dec,tip:d.tip})+'</div>';
+  h+=_repPlot(v,d.key);
   if(d.akey)h+='<div class="rp-kls">'+d.akey.map(x=>'<div class="rp-kl"><i class="rp-k'+x.k+'"></i><span><b>'+escHtml(x.n)+'</b>: '+escHtml(x.t)+'</span></div>').join('')+'</div>';
   if(d.legend.length)h+='<div class="rp-key">'+d.legend.map(x=>'<span class="rp-lg-hol rp-k'+x.k+'"></span><span>'+escHtml(x.l)+'</span>').join('')+'</div>';
   return h+'</div>';
@@ -18754,13 +18816,13 @@ function rReports(){
     if(r.err&&!r.loading)return '<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:13px;color:var(--text2);margin-bottom:10px">'+escHtml(r.err)+'</div><button class="bsm" onclick="repRetry()">Retry</button></div>';
     return '<div class="card" style="padding:4px 16px">'+skelRows(5)+'</div>';
   }
-  const v=_repView(),sz=_repSize();
+  const v=_repView();
   let out=_repControls(v);
   if(r.loading)return out+'<div class="card" style="padding:4px 16px">'+skelRows(4)+'</div>';
   if(r.err)out+='<div class="card" style="text-align:center;padding:16px"><div style="font-size:13px;color:var(--text2);margin-bottom:10px">'+escHtml(r.err)+'</div><button class="bsm" onclick="repRetry()">Retry</button></div>';
   if(!v.f.sessions.length&&!v.f.loose.some(l=>l.n>0))
     return out+'<div class="card" style="text-align:center;padding:24px 16px;font-size:13px;color:var(--text2)">No classes marked in these dates.</div>';
-  out+=_repLineCard(v,_repData(v,'att'),sz);
+  out+=_repLineCard(v,_repData(v,'att'));
   out+=_repTimetableHtml(v,_repData(v,'tt'));
   // Phone: one column in DOM order (classes ranking, compare classes, teachers
   // ranking, compare teachers). From 900px .rp-lay places the two rankings side by
@@ -18769,9 +18831,9 @@ function rReports(){
   let lay='';
   if(rc.rows.length){
     const sort='<div class="seg rp-sg" style="margin-bottom:10px" role="group" aria-label="Order"><button class="segb'+(r.sort!=='empty'?' on':'')+'" onclick="repSort(\'full\')">Fullest first</button><button class="segb'+(r.sort==='empty'?' on':'')+'" onclick="repSort(\'empty\')">Emptiest first</button></div>';
-    lay+=_repRankCard(rc,'repShowAll(\'c\')',sort,'rp-a-rc')+_repLineCard(v,_repData(v,'cc'),sz,'rp-a-cc');
+    lay+=_repRankCard(rc,'repShowAll(\'c\')',sort,'rp-a-rc')+_repLineCard(v,_repData(v,'cc'),'rp-a-cc');
   }
-  if(rt.rows.length)lay+=_repRankCard(rt,'repShowAll(\'t\')','','rp-a-rt')+_repLineCard(v,_repData(v,'ct'),sz,'rp-a-ct');
+  if(rt.rows.length)lay+=_repRankCard(rt,'repShowAll(\'t\')','','rp-a-rt')+_repLineCard(v,_repData(v,'ct'),'rp-a-ct');
   if(lay)out+='<div class="rp-lay'+(rc.rows.length&&rt.rows.length?'':' one')+'">'+lay+'</div>';
   return out;
 }
@@ -18788,24 +18850,22 @@ function repCloseClass(){const r=_repSt();r.cls=null;render();}
 function repOpenTeacher(id){const r=_repSt();r.tch=id;r.cls=null;render();}
 function repCloseTeacher(){const r=_repSt();r.tch=null;render();}
 function _rRepClass(v){
-  const ds=_repData(v,'cs'),dm=_repData(v,'cm'),d=ds.cd,row=d.row,sz=_repSize(true);
+  const ds=_repData(v,'cs'),dm=_repData(v,'cm'),d=ds.cd,row=d.row;
   if(!row)return _repPage('Class','repCloseClass()','<div class="rp-meta">This class is not in the report.</div>');
   const usual=_repStaffName(v.ix,row.instructor_id);
   const hasCover=d.items.some(x=>x.cover),hasGap=d.items.some(x=>x.n==null);
-  const cols=d.months.map(m=>{const dt=_repDt(m.start);return {l:REP_MON[dt.getUTCMonth()],full:REP_MONTH[dt.getUTCMonth()]+' '+dt.getUTCFullYear(),v:m.avg,part:!m.complete};});
   return _repPage(_repClsName(row),'repCloseClass()',
     '<div class="rp-meta">'+escHtml(_repClsSub(v,row)+(usual?' · usually '+usual:''))+' · '+(d.held===1?'1 class':d.held+' classes')+', '+(d.avg==null?'–':_repF(d.avg))+' people on average</div>'
     +'<div class="card">'+_repCardHead(ds)
-      +(d.items.length?'<div class="rp-plot"'+REP_HOST+'>'+_repSessSvg(d.items,v.avg,sz.W,sz.W>500?220:200)+'</div>':'<div class="rp-meta">No classes in these dates.</div>')
+      +(d.items.length?_repPlot(v,'cs'):'<div class="rp-meta">No classes in these dates.</div>')
       +'<div class="rp-key"><span class="rp-sw rp-k0"></span>'+escHtml(usual||'usual teacher')+(hasCover?'<span class="rp-sw rp-cv" style="margin-left:8px"></span>someone else taught':'')+(hasGap?'<span class="rp-sw rp-stubk" style="margin-left:8px"></span>not marked':'')+'</div>'
       +'<div class="rp-key" style="margin-top:6px"><span class="rp-dash"></span>average, '+_repF(v.avg||0)+'</div></div>'
-    +'<div class="card">'+_repCardHead(dm)+'<div class="rp-plot"'+REP_HOST+'>'+_repColSvg(cols,sz.W,170)+'</div></div>');
+    +'<div class="card">'+_repCardHead(dm)+_repPlot(v,'cm')+'</div>');
 }
 function _rRepTeacher(v){
-  const sz=_repSize(true),dl=_repData(v,'tl'),dr=_repData(v,'tr'),t=dl.t,name=dl.ititle;
+  const dl=_repData(v,'tl'),dr=_repData(v,'tr'),t=dl.t,name=dl.ititle;
   let body='<div class="rp-meta">'+(t?t.held+(t.held===1?' class':' classes')+' taught · ':'')+_repCtxLine(v)+'</div>';
-  if(t)body+='<div class="card">'+_repCardHead(dl)+'<div class="rp-plot"'+REP_HOST+'>'
-    +_repLineSvg({W:sz.W,H:sz.W>500?220:180,RP:14,B:dl.B,avg:dl.avg,dec:true,label:'People per class taught by '+name,series:dl.series})+'</div>'
+  if(t)body+='<div class="card">'+_repCardHead(dl)+_repPlot(v,'tl')
     +(dl.legend.length?'<div class="rp-key">'+dl.legend.map(x=>'<span class="rp-lg-hol rp-k'+x.k+'"></span><span>'+escHtml(x.l)+'</span>').join('')+'</div>':'')+'</div>';
   else body+='<div class="card" style="font-size:13px;color:var(--text2)">No classes taught in these dates.</div>';
   if(dr.rows.length)body+='<div class="card">'+_repCardHead(dr)+_repRankHtml(dr.rows,{key:'c',avg:v.avg,all:true})+'</div>';
@@ -21683,6 +21743,7 @@ function render(){
     // then animates to target). Instant scroll positions the strip
     // before the user sees it, no wobble.
     requestAnimationFrame(_mtabsSync);
+    requestAnimationFrame(_repFit);   // report charts: draw at their real width before paint
     requestAnimationFrame(()=>{const el=document.getElementById('dp-'+dk(S.selDay||TODAY));if(el){const strip=el.closest('.dstrip');if(strip){const target=el.offsetLeft-(strip.offsetWidth/2)+(el.offsetWidth/2);strip.scrollTo({left:target,behavior:'auto'});}}});
     // G14 — defer hideSplash() until hydrate has populated the
     // owner/role-resolving data. Without this, isOwner() flickers
