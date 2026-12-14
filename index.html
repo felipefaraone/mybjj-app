@@ -888,6 +888,24 @@ button.trc-b:active .trc-d{transform:scale(.96)}
    class for. Colours come from tokens only: SVG marks take currentColor from
    .rp-k0..k4 (the five compare colours) / .rp-cv; chart text uses text tokens. */
 .rp-ctl{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+/* Phone toolbar (under 900px): one Filters bar stating the choices, then "more"
+   (owners) or the export button; the full toolbar above shows from 900px. */
+.rp-pb{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.rp-fb{flex:1;min-width:0;min-height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font-family:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.rp-fb svg{flex:none;color:var(--text2)}
+.rp-fb span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-fb.set{border-color:var(--blue);background:var(--tint-blue-bg);color:var(--tint-blue-fg)}
+.rp-fb.set svg{color:var(--tint-blue-fg)}
+.rp-sheet .slbl{margin:16px 0 8px}
+.rp-sheet .slbl:first-child{margin-top:4px}
+@media (max-width:899px){
+  .rp-ctl{display:none}
+  .mtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mtabs::-webkit-scrollbar{display:none}
+  .mtabs .stab{flex:none;min-width:0;padding:0 14px}
+  .mtabs.more{-webkit-mask-image:linear-gradient(90deg,black calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,black calc(100% - 36px),transparent)}
+}
+@media (min-width:900px){.rp-pb{display:none}}
 .rp-tb{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .rp-sg{flex:1 1 100%;min-height:32px}
 .rp-sg .segb{padding:0 12px;min-height:30px;font-size:12px;white-space:nowrap}
@@ -898,9 +916,14 @@ button.trc-b:active .trc-d{transform:scale(.96)}
 .rp-acts{display:flex;gap:8px;margin-left:auto}
 .rp-tb:only-child{justify-content:flex-end;margin-bottom:10px}
 .rp-fl{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.rp-ch{display:flex;align-items:center;gap:8px;margin:-6px 0 10px}
-.rp-ch b{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:var(--text)}
-.rp-ch span{font-size:12px;color:var(--text3);margin-left:auto;text-align:right}
+/* Card header (_repCardHead, every report card and the class / teacher pages).
+   Phone: title + menu button on row 1 (the title never wraps), the caption on
+   row 2, left-aligned and free to wrap. From 900px: one row, title left, caption
+   and button right, neither wraps. */
+.rp-ch{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t m" "c c";align-items:center;column-gap:8px;row-gap:2px;margin:-6px 0 10px}
+.rp-ch b{grid-area:t;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;color:var(--text)}
+.rp-ch span{grid-area:c;font-size:12px;line-height:1.35;color:var(--text3);text-align:left}
+.rp-ch .cpg-x{grid-area:m}
 .rp-meta{font-size:13px;color:var(--text2);margin:2px 2px 12px}
 .rp-cap{font-family:'Barlow',sans-serif;font-weight:400;font-size:12.5px;color:var(--text2);margin-top:2px}
 .cov>.csheet.rp-sheet{padding:0;display:flex;flex-direction:column;border-radius:16px 16px 0 0;max-height:92%}
@@ -976,6 +999,13 @@ svg.rp-svg{display:block;width:100%;height:auto;overflow:visible}
 .rp-tip .rp-tx{color:var(--text2);margin-top:2px}
 @media (min-width:900px){
   .rp-sg{flex:0 0 auto}
+  /* one row on the main page; the class and teacher pages are 640px wide even here,
+     so their cards keep the two-row header (a long title and a two-year caption
+     cannot share one row there) */
+  .rp-ch{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"t c m"}
+  .rp-ch span{text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cov-page .rp-ch{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t m" "c c"}
+  .cov-page .rp-ch span{text-align:left;white-space:normal;overflow:visible}
   .rp-sg .segb{min-width:86px}
   .rp-g2{grid-template-columns:1fr 1fr;gap:18px;align-items:start}
   .rp-lay{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"rc rt" "cc cc" "ct ct";gap:12px;align-items:stretch;margin-bottom:12px}
@@ -17873,7 +17903,7 @@ function rAdmin(){
   const _curUT=UNITS.find(u=>u.name===S.unit);
   const trialsCount=(TRIALS||[]).filter(t=>!t._unitId||(_curUT&&t._unitId===_curUT._dbId)).length;
   const trialsTab='<button class="stab '+(effAtab==='trials'?'active':'')+'" onclick="setAtab(\'trials\')">Trials'+(trialsCount?' <span style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;background:var(--red);color:#fff;border-radius:9px;font-size:10px;font-weight:700;margin-left:4px;vertical-align:1px">'+trialsCount+'</span>':'')+'</button>';
-  return `<div style="height:16px"></div><div class="stabs"><button class="stab ${effAtab==='roster'?'active':''}" onclick="setAtab('roster')">Roster</button>${trialsTab}<button class="stab ${effAtab==='manage'?'active':''}" onclick="setAtab('manage')">Classes</button>${showReports?'<button class="stab '+(effAtab==='reports'?'active':'')+'" onclick="setAtab(\'reports\')">Reports</button>':''}${owner?'<button class="stab '+(effAtab==="staff"?"active":"")+'" onclick="setAtab(\'staff\')">Staff</button>':''}${photosTab}</div>${effAtab==='trials'?rTrialsTab():effAtab==='roster'?rARoster():effAtab==='staff'?rStaff():effAtab==='photos'?rPhotoQueue():effAtab==='reports'?rReports():rManage()}<div style="height:16px"></div>`;}
+  return `<div style="height:16px"></div><div class="stabs mtabs" onscroll="_mtabsFade(this)"><button class="stab ${effAtab==='roster'?'active':''}" onclick="setAtab('roster')">Roster</button>${trialsTab}<button class="stab ${effAtab==='manage'?'active':''}" onclick="setAtab('manage')">Classes</button>${showReports?'<button class="stab '+(effAtab==='reports'?'active':'')+'" onclick="setAtab(\'reports\')">Reports</button>':''}${owner?'<button class="stab '+(effAtab==="staff"?"active":"")+'" onclick="setAtab(\'staff\')">Staff</button>':''}${photosTab}</div>${effAtab==='trials'?rTrialsTab():effAtab==='roster'?rARoster():effAtab==='staff'?rStaff():effAtab==='photos'?rPhotoQueue():effAtab==='reports'?rReports():rManage()}<div style="height:16px"></div>`;}
 
 
 
@@ -18459,6 +18489,9 @@ function repTap(e,k,id){
   _repTipHide();
   if(k==='t')repOpenTeacher(id);else repOpenClass(id);
 }
+// Line-end numbers: 15px apart at least (a number line box at 11.5px); the plot keeps 44px on the right for one
+// (8px from the dot plus four digits at 11.5px bold).
+const REP_END_GAP=15,REP_END_RP=44;
 const REP_HOST=' onpointermove="repTipMove(event)" onpointerdown="repTipDown(event)" onpointerup="repTipUp()" onpointercancel="repTipUp()" onpointerleave="repTipLeave(event)"';
 // Tooltip body: the heading, then every series highest first.
 function _repTipHtml(label,items,extra){
@@ -18495,8 +18528,10 @@ function _repLineSvg(o){
     const e=pts[pts.length-1];ends.push({x:e.x,y:e.y,v:e.v,l:s.l});
   });
   if(o.ends){
-    if(ends.length===2&&Math.abs(ends[0].y-ends[1].y)<26){const up=ends[0].y<=ends[1].y?0:1,mid=(ends[0].y+ends[1].y)/2;ends[up].y=mid-13;ends[1-up].y=mid+13;}
-    ends.forEach(e=>{g+='<text class="rp-tv" x="'+_repF(e.x+8)+'" y="'+_repF(e.y+1)+'">'+Math.round(e.v)+'</text><text class="rp-tl" x="'+_repF(e.x+8)+'" y="'+_repF(e.y+13)+'">'+escHtml(e.l)+'</text>';});
+    // the last value only (the key under the chart names the series); two that would
+    // overlap are pushed apart by the minimum, never hidden
+    if(ends.length===2&&Math.abs(ends[0].y-ends[1].y)<REP_END_GAP){const up=ends[0].y<=ends[1].y?0:1,mid=(ends[0].y+ends[1].y)/2;ends[up].y=mid-REP_END_GAP/2;ends[1-up].y=mid+REP_END_GAP/2;}
+    ends.forEach(e=>{g+='<text class="rp-tv" x="'+_repF(e.x+8)+'" y="'+_repF(e.y+4)+'">'+Math.round(e.v)+'</text>';});
   }
   // hit columns: one per bucket, the full plot height and the bucket's whole slot
   const slot=n>1?(W-LP-RP)/(n-1):(W-LP-RP);
@@ -18635,7 +18670,7 @@ function _repData(v,key){
 // ── the page ────────────────────────────────────────────────────────────────
 // Nominal chart widths (the SVG scales to its box): the tab column ~940 on desktop
 // (a half-width card ~520), a 640 page ~600, a phone ~340.
-function _repSize(page){const w=_repWide();return page&&w?{W:600,H:220,RP:62}:{W:w?1000:340,H:w?300:200,RP:w?120:104};}
+function _repSize(page){const w=_repWide();return page&&w?{W:600,H:220,RP:62}:{W:w?1000:340,H:w?300:200,RP:REP_END_RP};}
 function _repGrainWord(g){return g==='month'?'month':g==='quarter'?'quarter':'week';}
 function _repGymWord(v){return v.f.unit?_repUnitName(v.ix,v.f.unit):'both gyms';}
 function _repCtxLine(v){return _repRangeLabel(v.ix.from,v.ix.to,true)+' · '+escHtml(_repGymWord(v))+' · '+_repAudLabel(v.f.aud).toLowerCase();}
@@ -18650,16 +18685,37 @@ function _repActs(r){return (r.p?'<button class="cpg-x" onclick="repOpenExport()
 // The toolbar: grain, dates and the page actions on one row (grain on its own row
 // under 900px), then the gym and audience chips. Grain and sort use the app's
 // compact segmented control (.seg / .segb, as in the class editor).
+function _repGrainSeg(v){
+  return '<div class="seg rp-sg" role="group" aria-label="Group by">'+[['week','Weekly'],['month','Monthly'],['quarter','Quarterly']].map(x=>
+      '<button class="segb'+(v.grain===x[0]?' on':'')+'"'+(v.ok[x[0]]?'':' disabled')+' onclick="repSetGrain(\''+x[0]+'\')">'+x[1]+'</button>').join('')+'</div>';
+}
+function _repGymChips(v){const r=v.r;return '<button class="achip2'+(!r.unit?' on':'')+'" onclick="repSetUnit(\'\')">Both gyms</button>'
+    +v.ix.units.map(u=>'<button class="achip2'+(r.unit===u.id?' on':'')+'" onclick="repSetUnit(\''+escAttr(u.id)+'\')">'+escHtml(u.name)+'</button>').join('');}
+function _repAudChips(v){return REP_AUDS.map(a=>'<button class="achip2'+(v.r.aud===a?' on':'')+'" onclick="repSetAud(\''+a+'\')">'+_repAudLabel(a)+'</button>').join('');}
+const REP_IC_FL='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4.5h7M12.5 4.5H14M2 11.5h1.5M7 11.5h7"/><circle cx="10.7" cy="4.5" r="1.7"/><circle cx="5.2" cy="11.5" r="1.7"/></svg>';
+// What the Filters bar says: grain · dates · gym · audience (year only when the
+// range spans two years). set = something other than the defaults (both gyms,
+// everyone, floor to today); the grain alone never counts.
+function _repFltState(v){
+  const r=v.r,ix=v.ix,u=r.unit&&ix.units.find(x=>x.id===r.unit);
+  const one=_repDt(ix.from).getUTCFullYear()===_repDt(ix.to).getUTCFullYear();
+  return {text:[{week:'Weekly',month:'Monthly',quarter:'Quarterly'}[v.grain],_repRangeLabel(ix.from,ix.to,one),u?u.name:'Both gyms',_repAudLabel(r.aud)].join(' · '),
+    set:!!u||r.aud!==REP_AUDS[0]||ix.from!==ix.floor||ix.to!==ix.today};
+}
+function _repPhoneBar(v){
+  const st=_repFltState(v);
+  return '<div class="rp-pb"><button class="rp-fb'+(st.set?' set':'')+'" onclick="repOpenFlt()" aria-label="'+escAttr('Filters: '+st.text)+'">'+REP_IC_FL+'<span>'+escHtml(st.text)+'</span></button>'
+    +(isOwner()?'<button class="cpg-x" onclick="repOpenMore()" aria-label="More">'+REP_DOTS+'</button>':'<button class="cpg-x" onclick="repOpenExport()" aria-label="Export spreadsheets">'+REP_IC_DL+'</button>')+'</div>';
+}
+// The toolbar: grain, dates and the page actions on one row, then the gym and
+// audience chips (from 900px; under 900px the phone bar above replaces it). Grain
+// and sort use the app's compact segmented control (.seg / .segb).
 function _repControls(v){
   const r=v.r;
-  return '<div class="rp-ctl"><div class="rp-tb"><div class="seg rp-sg" role="group" aria-label="Group by">'+[['week','Weekly'],['month','Monthly'],['quarter','Quarterly']].map(x=>
-      '<button class="segb'+(v.grain===x[0]?' on':'')+'"'+(v.ok[x[0]]?'':' disabled')+' onclick="repSetGrain(\''+x[0]+'\')">'+x[1]+'</button>').join('')+'</div>'
+  return _repPhoneBar(v)+'<div class="rp-ctl"><div class="rp-tb">'+_repGrainSeg(v)
     +'<button class="rp-dt" onclick="repOpenDates()">'+_repRangeLabel(v.ix.from,v.ix.to)+'<span>Change</span></button>'
     +'<span class="rp-acts">'+_repActs(r)+'</span></div>'
-    +'<div class="rp-fl"><button class="achip2'+(!r.unit?' on':'')+'" onclick="repSetUnit(\'\')">Both gyms</button>'
-    +v.ix.units.map(u=>'<button class="achip2'+(r.unit===u.id?' on':'')+'" onclick="repSetUnit(\''+escAttr(u.id)+'\')">'+escHtml(u.name)+'</button>').join('')
-    +'<span style="width:6px"></span>'
-    +REP_AUDS.map(a=>'<button class="achip2'+(r.aud===a?' on':'')+'" onclick="repSetAud(\''+a+'\')">'+_repAudLabel(a)+'</button>').join('')+'</div></div>';
+    +'<div class="rp-fl">'+_repGymChips(v)+'<span style="width:6px"></span>'+_repAudChips(v)+'</div></div>';
 }
 function _repLineCard(v,d,sz,cls){
   const W=sz.W,H=sz.H;
@@ -18785,13 +18841,41 @@ function repDatesApply(){
   if(a===r.from&&b===r.to){render();return;}
   r.from=a;r.to=b;_repLoad(a,b);render();
 }
-function _rRepDates(v){
+function _repDatesBody(v){
   const d=v.r.dates,ix=v.ix;
   const inp=(k,lbl)=>'<div class="erow"><div class="elbl">'+lbl+'</div><input class="einput" type="date" value="'+escAttr(d[k])+'" min="'+escAttr(ix.floor)+'" max="'+escAttr(ix.today)+'" onchange="repDatesIn(\''+k+'\',this)" required></div>';
-  return _repSheet('repCloseDates()','Dates','The report starts on '+_repDM(ix.floor)+' '+_repDt(ix.floor).getUTCFullYear()+'.',
-    '<div class="ef">'+inp('from','From')+inp('to','To')+'</div>'
-    +'<div class="rp-fl"><button class="achip2" onclick="repDatesPick(\'30\')">Last 30 days</button><button class="achip2" onclick="repDatesPick(\'3m\')">Last 3 months</button><button class="achip2" onclick="repDatesPick(\'all\')">All</button></div>',
+  return '<div class="ef">'+inp('from','From')+inp('to','To')+'</div>'
+    +'<div class="rp-fl"><button class="achip2" onclick="repDatesPick(\'30\')">Last 30 days</button><button class="achip2" onclick="repDatesPick(\'3m\')">Last 3 months</button><button class="achip2" onclick="repDatesPick(\'all\')">All</button></div>';
+}
+function _repFloorCap(ix){return 'The report starts on '+_repDM(ix.floor)+' '+_repDt(ix.floor).getUTCFullYear()+'.';}
+function _rRepDates(v){
+  return _repSheet('repCloseDates()','Dates',_repFloorCap(v.ix),_repDatesBody(v),
     '<button class="bsm" onclick="repCloseDates()">Cancel</button><button class="bblue" onclick="repDatesApply()">Apply</button>');
+}
+// Filters sheet (phone). Grain, gym and audience go through the same setters as
+// the desktop toolbar and apply at once; the dates are a draft (r.dates, the dates
+// sheet's own logic) applied by Done through repDatesApply: one refetch, and only
+// if they changed. Closing without Done drops the date draft.
+function repOpenFlt(){const v=_repView();if(!v)return;v.r.dates={from:v.ix.from,to:v.ix.to};v.r.flt=true;render();}
+function repCloseFlt(){const r=_repSt();r.flt=false;r.dates=null;render();}
+function repFltDone(){const r=_repSt();r.flt=false;if(r.dates)repDatesApply();else render();}
+function _rRepFlt(v){
+  return _repSheet('repCloseFlt()','Filters','',
+    '<div class="slbl">Group by</div>'+_repGrainSeg(v)
+    +'<div class="slbl">Dates</div>'+_repDatesBody(v)+'<div class="rp-cap" style="margin-top:6px">'+_repFloorCap(v.ix)+'</div>'
+    +'<div class="slbl">Gym</div><div class="rp-fl">'+_repGymChips(v)+'</div>'
+    +'<div class="slbl">Audience</div><div class="rp-fl">'+_repAudChips(v)+'</div>',
+    '<button class="bblue" onclick="repFltDone()">Done</button>');
+}
+// "More" (owners, phone): the two page actions.
+function repOpenMore(){if(!isOwner())return;const r=_repSt();r.more=true;render();}
+function repCloseMore(){const r=_repSt();r.more=false;render();}
+function repMoreGo(k){const r=_repSt();r.more=false;if(k==='acc')repOpenAccess();else repOpenExport();}
+function _rRepMore(){
+  return _repSheet('repCloseMore()','Report','',
+    '<div class="ef">'+_repLine('Export spreadsheets','Every class held, and a summary','<button class="bsm" onclick="repMoreGo(\'exp\')">Open</button>')
+    +_repLine('Who can see this report','Choose which staff can open it','<button class="bsm" onclick="repMoreGo(\'acc\')">Open</button>')+'</div>',
+    '<button class="bsm" onclick="repCloseMore()">Cancel</button>');
 }
 // Page export: both full files are built when the sheet opens, so the tap that
 // shares one stays synchronous (iOS only shares from inside the tap).
@@ -18909,7 +18993,9 @@ function _rRepOverlays(){
   if(v){
     if(r.cls)h+=_rRepClass(v);
     if(r.tch)h+=_rRepTeacher(v);
-    if(r.dates)h+=_rRepDates(v);
+    if(r.flt)h+=_rRepFlt(v);
+    else if(r.dates)h+=_rRepDates(v);
+    if(r.more&&isOwner())h+=_rRepMore();
     if(r.exp)h+=_rRepExport(v);
     if(r.menu)h+=_rRepMenu();
     if(r.pick)h+=_rRepPick(v);
@@ -18997,7 +19083,7 @@ function _repDrawShare(ctx,d,W,H){
   });
 }
 function _repCvLine(ctx,d,x0,y0,w,h,P){
-  const LP=34,RP=d.ends?118:14,TP=8,BP=22,n=d.B.list.length,BR='Barlow,sans-serif';
+  const LP=34,RP=d.ends?REP_END_RP:14,TP=8,BP=22,n=d.B.list.length,BR='Barlow,sans-serif';
   const vals=[];d.series.forEach(s=>s.v.forEach(x=>{if(x!=null)vals.push(x);}));if(d.avg!=null)vals.push(d.avg);
   const nice=_repNice(Math.max(1,...vals));
   const X=i=>x0+LP+(n>1?i/(n-1)*(w-LP-RP):(w-LP-RP)/2),Y=y=>y0+h-BP-y/nice.top*(h-BP-TP);
@@ -19023,8 +19109,8 @@ function _repCvLine(ctx,d,x0,y0,w,h,P){
     const e=pts[pts.length-1];ends.push({x:e.x,y:e.y,v:e.v,l:s.l});
   });
   if(d.ends){
-    if(ends.length===2&&Math.abs(ends[0].y-ends[1].y)<26){const up=ends[0].y<=ends[1].y?0:1,mid=(ends[0].y+ends[1].y)/2;ends[up].y=mid-13;ends[1-up].y=mid+13;}
-    ends.forEach(e=>{ctx.textAlign='left';ctx.fillStyle=P.text;ctx.font='700 11.5px '+BR;ctx.fillText(String(Math.round(e.v)),e.x+8,e.y+1);ctx.fillStyle=P.text2;ctx.font='400 10px '+BR;ctx.fillText(e.l,e.x+8,e.y+13);});
+    if(ends.length===2&&Math.abs(ends[0].y-ends[1].y)<REP_END_GAP){const up=ends[0].y<=ends[1].y?0:1,mid=(ends[0].y+ends[1].y)/2;ends[up].y=mid-REP_END_GAP/2;ends[1-up].y=mid+REP_END_GAP/2;}
+    ends.forEach(e=>{ctx.textAlign='left';ctx.fillStyle=P.text;ctx.font='700 11.5px '+BR;ctx.fillText(String(Math.round(e.v)),e.x+8,e.y+4);});
   }
 }
 // Bars: one per session (cover in its colour, a stub per gap) or, with d.vals,
@@ -21596,6 +21682,7 @@ function render(){
     // strip visibly wobbled on first paint (strip starts at scroll=0
     // then animates to target). Instant scroll positions the strip
     // before the user sees it, no wobble.
+    requestAnimationFrame(_mtabsSync);
     requestAnimationFrame(()=>{const el=document.getElementById('dp-'+dk(S.selDay||TODAY));if(el){const strip=el.closest('.dstrip');if(strip){const target=el.offsetLeft-(strip.offsetWidth/2)+(el.offsetWidth/2);strip.scrollTo({left:target,behavior:'auto'});}}});
     // G14 — defer hideSplash() until hydrate has populated the
     // owner/role-resolving data. Without this, isOwner() flickers
@@ -27976,6 +28063,17 @@ async function undoCI(id){
   // decrement total — pull the fresh counts.
   await refreshStudentStats(stu._dbId);
   drainAttendanceQueue();
+}
+// Manage sub-tab row under 900px (.mtabs): one scrolling row. After each render the
+// active tab is brought into view (only if it is cut off) and the trailing fade is
+// on while more tabs sit off screen to the right.
+function _mtabsFade(el){if(el)el.classList.toggle('more',el.scrollLeft+el.clientWidth<el.scrollWidth-2);}
+function _mtabsSync(){
+  const el=document.querySelector('.mtabs');if(!el)return;
+  const a=el.querySelector('.stab.active');
+  if(a&&el.scrollWidth>el.clientWidth){const r=el.getBoundingClientRect(),b=a.getBoundingClientRect();
+    if(b.left<r.left)el.scrollLeft-=r.left-b.left+8;else if(b.right>r.right-24)el.scrollLeft+=b.right-r.right+32;}
+  _mtabsFade(el);
 }
 function setAtab(t){S.atab=t;if(t==='manage')S.clsHist=null;   /* 193: re-read classes_with_history */
   if(t==='reports')_repOnOpen();   /* refetch only when the report is more than 10 minutes old */
